@@ -1,6 +1,7 @@
 """Read and validate the YAML configuration files.
 
-- ``configs/base.yaml``: reference configuration, universe, split dates, paths.
+- ``configs/base.yaml``: reference configuration, universe, split dates, paths,
+  Diebold-Mariano settings and strategy protocol.
 - ``configs/sweep.yaml``: the 6 hyperparameters studied and their values.
 
 Scripts never build an output path themselves: they call ``get_paths``,
@@ -27,12 +28,17 @@ ALLOWED_CHOICES = {
     "loss": {"mse_log", "mse_var", "qlike"},
     "scheme": {"pooled", "per_asset"},
 }
-REQUIRED_SECTIONS = ("paths", "synthetic", "universe", "dates", "horizon", "model", "train")
+REQUIRED_SECTIONS = (
+    "paths", "synthetic", "universe", "dates", "horizon", "model", "train", "evaluation", "strategy",
+)
 MODEL_NUMBERS = {"hidden": int, "window": int, "dropout": float, "weight_decay": float}
 TRAIN_NUMBERS = {
     "lr": float, "batch": int, "max_epochs": int,
     "patience": int, "grad_clip": float, "train_stride": int,
 }
+EVALUATION_NUMBERS = {"dm_lags": int, "dm_min_obs": int, "alpha": float}
+STRATEGY_NUMBERS = {"holding_days": int, "periods_per_year": int}
+POSITION_DAYS = {"first_trading_day_of_month"}
 SPLIT_DATES = ("train_end", "val_start", "val_end", "test_start")
 SWEEP_HYPERPARAMETERS = {"arch", "info", "loss", "scheme", "window", "regularization"}
 
@@ -106,6 +112,27 @@ def validate_base_config(cfg: Config) -> None:
         raise ConfigError("horizon must be a positive integer")
     _check_date("universe.iv_start_before", cfg["universe"].get("iv_start_before"))
     _check_split_dates(cfg["dates"])
+    validate_evaluation(cfg["evaluation"])
+    validate_strategy(cfg["strategy"], cfg["horizon"])
+
+
+def validate_evaluation(evaluation: Config) -> None:
+    """Diebold-Mariano settings: positive lags, minimum sample, level in (0, 1)."""
+    _check_numbers("evaluation", evaluation, EVALUATION_NUMBERS)
+    robustness = evaluation.get("dm_lags_robustness")
+    if not isinstance(robustness, list) or not all(_is_int(k) and k > 0 for k in robustness):
+        raise ConfigError("evaluation.dm_lags_robustness must be a list of positive integers")
+    if not 0.0 < evaluation["alpha"] < 1.0:
+        raise ConfigError("evaluation.alpha must be in (0, 1)")
+
+
+def validate_strategy(strategy: Config, horizon: int) -> None:
+    """Strategy protocol: known position day, holding period equal to the target horizon."""
+    _check_numbers("strategy", strategy, STRATEGY_NUMBERS)
+    if strategy.get("position_day") not in POSITION_DAYS:
+        raise ConfigError(f"strategy.position_day must be one of {sorted(POSITION_DAYS)}")
+    if strategy["holding_days"] != horizon:
+        raise ConfigError("strategy.holding_days must equal horizon (the P&L uses the target y)")
 
 
 def validate_model(model: Config) -> None:

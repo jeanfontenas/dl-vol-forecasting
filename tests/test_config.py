@@ -97,3 +97,23 @@ def test_synthetic_root_inside_the_real_tree_is_rejected(base_config: Config, ba
     base_config["synthetic"]["root"] = bad_root
     with pytest.raises(ConfigError):
         get_paths(base_config, synthetic=True)
+
+
+def test_evaluation_and_strategy_sections_hold_the_protocol(base_config: Config) -> None:
+    ev, st = base_config["evaluation"], base_config["strategy"]
+    assert (ev["dm_lags"], ev["dm_lags_robustness"], ev["dm_min_obs"]) == (42, [21, 63], 100)
+    assert ev["alpha"] == pytest.approx(0.05)
+    assert (st["position_day"], st["holding_days"], st["periods_per_year"]) == (
+        "first_trading_day_of_month", 21, 12)
+
+
+def test_holding_period_different_from_horizon_is_rejected(base_config: Config) -> None:
+    base_config["strategy"]["holding_days"] = 22
+    with pytest.raises(ConfigError):
+        validate_base_config(base_config)
+
+
+def test_alpha_outside_0_1_is_rejected(base_config: Config) -> None:
+    base_config["evaluation"]["alpha"] = 1.5
+    with pytest.raises(ConfigError):
+        validate_base_config(base_config)

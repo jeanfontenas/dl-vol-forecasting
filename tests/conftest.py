@@ -10,8 +10,17 @@ import pandas as pd
 import pytest
 import torch
 
-from volforecast.config import Config, Sweep, load_base_config, load_sweep
+from volforecast.config import Config, Sweep, load_base_config, load_sweep, window_max
+from volforecast.data import clean_panel
+from volforecast.dataset import PanelDataset, build_dataset
+from volforecast.features import add_features
 from volforecast.synthetic import make_synthetic_raw
+
+
+def build_pipeline_panel(raw: pd.DataFrame, cfg: Config) -> pd.DataFrame:
+    """Raw table -> cleaned panel with features (scripts/01_build_dataset.py without I/O)."""
+    result = clean_panel(raw, cfg["universe"]["iv_start_before"])
+    return add_features(result.panel, horizon=cfg["horizon"])
 
 
 def pytest_report_header(config: pytest.Config) -> list[str]:
@@ -42,6 +51,19 @@ def synthetic_raw(synthetic_data: tuple[pd.DataFrame, pd.DataFrame]) -> pd.DataF
 def synthetic_anomalies(synthetic_data: tuple[pd.DataFrame, pd.DataFrame]) -> pd.DataFrame:
     """Log of the injected anomalies: (ticker, date, kind)."""
     return synthetic_data[1]
+
+
+@pytest.fixture(scope="session")
+def synthetic_panel(synthetic_raw: pd.DataFrame) -> pd.DataFrame:
+    """Cleaned synthetic panel with features, target and HAR regressors."""
+    return build_pipeline_panel(synthetic_raw, load_base_config())
+
+
+@pytest.fixture(scope="session")
+def synthetic_dataset(synthetic_panel: pd.DataFrame) -> PanelDataset:
+    """Common sample, splits and normalisation of the synthetic panel (base config)."""
+    cfg = load_base_config()
+    return build_dataset(synthetic_panel, cfg, window_max(load_sweep(cfg)))
 
 
 @pytest.fixture
