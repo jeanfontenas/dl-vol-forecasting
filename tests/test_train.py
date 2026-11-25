@@ -6,6 +6,7 @@ of one test only; here it forces a validation curve or a diverging loss.
 
 from __future__ import annotations
 
+import ast
 import copy
 import dataclasses
 import datetime as dt
@@ -35,7 +36,7 @@ from volforecast.train import (
     score_run,
     train_model,
 )
-from volforecast.utils import code_hash, data_hash, set_seed
+from volforecast.utils import CODE_HASH_EXCLUDED, code_hash, data_hash, hashed_modules, set_seed
 
 
 @pytest.fixture(scope="module")
@@ -183,6 +184,43 @@ def test_code_hash_skips_excluded_modules_and_line_endings(tmp_path: Path) -> No
     (tmp_path / "train.py").write_bytes(b"x = 1\n")
     (tmp_path / "helpers.py").write_bytes(b"z = 1\n")  # a new module is hashed by default
     assert code_hash(tmp_path) != h
+
+
+def test_code_hash_covers_features_and_sub_folders_but_not_post_training_modules(tmp_path: Path) -> None:
+    """Decision E5: selection, evaluation and figures never train; features does reach the runs."""
+    (tmp_path / "train.py").write_bytes(b"x = 1\n")
+    h = code_hash(tmp_path)
+    for name in ("selection.py", "evaluation.py", "figures.py"):
+        (tmp_path / name).write_bytes(b"w = 1\n")
+    assert code_hash(tmp_path) == h
+    (tmp_path / "features.py").write_bytes(b"INFO_SETS = {}\n")  # its constants build the windows
+    with_features = code_hash(tmp_path)
+    assert with_features != h
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "helpers.py").write_bytes(b"z = 1\n")  # a module in a sub-folder is hashed
+    assert code_hash(tmp_path) != with_features
+
+
+def _imported_volforecast_modules(path: Path) -> set[str]:
+    """Package modules a source file imports, read with ast (the file is parsed, never run)."""
+    names = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.module == "volforecast":
+            names.update(f"volforecast.{a.name}" for a in node.names)  # from volforecast import train
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module)
+        elif isinstance(node, ast.Import):
+            names.update(a.name for a in node.names)
+    return {n.split(".")[1] for n in names if n.startswith("volforecast.")}
+
+
+def test_no_hashed_module_imports_an_excluded_one() -> None:
+    """The exclusion is safe only if the training code never reaches an excluded module."""
+    excluded = {name.removesuffix(".py") for name in CODE_HASH_EXCLUDED}
+    modules = hashed_modules()
+    assert {"train.py", "dataset.py", "features.py", "models.py"} <= set(modules)
+    for name, path in modules.items():
+        assert not _imported_volforecast_modules(path) & excluded, name
 
 
 def test_data_hash_reads_values_not_storage(synthetic_panel: pd.DataFrame) -> None:

@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import torch
 
 from volforecast.baselines import REFERENCE, baseline_forecasts, fit_baselines, validation_sigma2
 from volforecast.config import (
@@ -177,6 +178,8 @@ def main() -> None:
     ctx = RunContext(ds, data_hash(panel), code_hash(), git_commit(), paths.results, paths.models)
     print(f"{len(specs)} configurations x {len(cfg['train']['seeds'])} seeds | "
           f"train_stride {cfg['train']['train_stride']} | code {ctx.code_hash} | data {ctx.data_hash}")
+    # reproducibility check: same torch and same number of threads give the same runs
+    print(f"torch {torch.__version__}, {torch.get_num_threads()} threads | git {ctx.git_commit}", flush=True)
     run_ids = run_all(ctx, specs, cfg["train"]["seeds"])
     report(ctx, run_ids, cfg["horizon"])
 

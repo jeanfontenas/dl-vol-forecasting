@@ -22,10 +22,17 @@ from volforecast.config import REPO_ROOT
 PACKAGE_DIR = Path(__file__).resolve().parent
 HASH_LENGTH = 16  # hexadecimal characters kept: 64 bits, collisions are not a concern here
 
-# Modules that cannot change a run (decision D1): strategy and baselines never
-# train; data, features and synthetic act through the panel, hence data_hash.
-# Every other module, including a future one, is part of code_hash.
-CODE_HASH_EXCLUDED = ("baselines.py", "data.py", "features.py", "strategy.py", "synthetic.py")
+# Modules that cannot change a run (decisions D1 and E5), by path inside the package:
+# - baselines, strategy, and the post-training modules evaluation, figures and
+#   selection never train (selection reads runs.csv and decides);
+# - data and synthetic act only through the panel, hence through data_hash.
+# features.py is hashed: dataset.py and models.py import its constants (INFO_SETS...).
+# Every other module, including a future one or one in a sub-folder, is part of code_hash.
+# A hashed module must never import an excluded one (tests/test_train.py checks it).
+CODE_HASH_EXCLUDED = (
+    "baselines.py", "data.py", "evaluation.py", "figures.py", "selection.py",
+    "strategy.py", "synthetic.py",
+)
 WATCHED_DIRS = ("src", "configs", "scripts")  # decision E4: changes here make a run "dirty"
 
 
@@ -71,13 +78,17 @@ def data_hash(panel: pd.DataFrame) -> str:
     return h.hexdigest()[:HASH_LENGTH]
 
 
+def hashed_modules(package_dir: Path = PACKAGE_DIR) -> dict[str, Path]:
+    """Source files that can change a run, sub-folders included, keyed by path inside the package."""
+    found = {p.relative_to(package_dir).as_posix(): p for p in package_dir.rglob("*.py")}
+    return {name: found[name] for name in sorted(found) if name not in CODE_HASH_EXCLUDED}
+
+
 def code_hash(package_dir: Path = PACKAGE_DIR) -> str:
     """Hash of the source files that can change a run (all but CODE_HASH_EXCLUDED)."""
     h = hashlib.sha256()
-    for path in sorted(package_dir.glob("*.py")):
-        if path.name in CODE_HASH_EXCLUDED:
-            continue
-        h.update(path.name.encode("utf-8"))
+    for name, path in hashed_modules(package_dir).items():
+        h.update(name.encode("utf-8"))
         h.update(path.read_bytes().replace(b"\r\n", b"\n"))  # same hash whatever the line endings
     return h.hexdigest()[:HASH_LENGTH]
 
