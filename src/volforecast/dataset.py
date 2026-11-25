@@ -1,4 +1,4 @@
-"""Common sample, chronological split with purge, per-asset normalisation, windows.
+"""Common sample, chronological split with purge, per-asset normalisation, windows, mini-batches.
 
 CLAUDE.md section 4. The panel must be sorted by ticker then date, one row per
 (asset, trading day). A "row number" is a position in that panel, and the
@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
+from torch.utils.data import BatchSampler, DataLoader, RandomSampler, SequentialSampler, TensorDataset
 
 from volforecast.config import Config
 from volforecast.features import FEATURE_COLUMNS, HAR_COLUMNS, INFO_SETS
@@ -173,7 +174,7 @@ def make_windows(ds: PanelDataset, rows: np.ndarray | torch.Tensor, window: int,
     return ds.x_all[rows[:, None] + offsets][:, :, info_columns(info)]
 
 
-def _target_moments(ds: PanelDataset, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def target_moments(ds: PanelDataset, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """mu_a and sigma_a of each example's asset."""
     stats = ds.target_stats.reindex(ds.meta["ticker"].to_numpy()[rows])
     return stats["mu"].to_numpy(), stats["sigma"].to_numpy()
@@ -181,14 +182,41 @@ def _target_moments(ds: PanelDataset, rows: np.ndarray) -> tuple[np.ndarray, np.
 
 def to_z(ds: PanelDataset, rows: np.ndarray, y: np.ndarray) -> np.ndarray:
     """Normalised target z = (y - mu_a) / sigma_a."""
-    mu, sigma = _target_moments(ds, rows)
+    mu, sigma = target_moments(ds, rows)
     return (y - mu) / sigma
 
 
 def from_z(ds: PanelDataset, rows: np.ndarray, z: np.ndarray) -> np.ndarray:
     """Forecast on the ln RV scale: y_hat = mu_a + sigma_a * z_hat."""
-    mu, sigma = _target_moments(ds, rows)
+    mu, sigma = target_moments(ds, rows)
     return mu + sigma * z
+
+
+# ------------------------------------------------------------ mini-batches
+
+
+def make_loader(ds: PanelDataset, rows: np.ndarray, batch: int, seed: int | None = None) -> DataLoader:
+    """Mini-batches of (row numbers, y, mu_a, sigma_a) for the given examples.
+
+    A DataLoader is the PyTorch object that hands out mini-batches. With a
+    seed, its sampler shuffles the examples with a generator seeded by it
+    (a new order at each epoch, the same orders for the same seed); without,
+    it keeps their order. The BatchSampler draws `batch` positions at once,
+    so each mini-batch is fetched in one indexing operation; the windows are
+    then gathered by make_windows.
+    """
+    rows = np.asarray(rows, dtype=np.int64)
+    mu, sigma = target_moments(ds, rows)
+    y = ds.meta["y"].to_numpy()[rows]
+    # torch.tensor copies: pandas 3 hands out read-only arrays, which torch refuses to share
+    data = TensorDataset(torch.tensor(rows, dtype=torch.long),
+                         *(torch.tensor(a, dtype=torch.float32) for a in (y, mu, sigma)))
+    if seed is None:
+        order = SequentialSampler(data)
+    else:
+        order = RandomSampler(data, generator=torch.Generator().manual_seed(seed))
+    # batch_size=None: the BatchSampler already groups the positions
+    return DataLoader(data, sampler=BatchSampler(order, batch, drop_last=False), batch_size=None)
 
 
 # ------------------------------------------------------------ summary

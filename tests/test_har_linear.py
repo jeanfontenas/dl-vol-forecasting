@@ -4,8 +4,8 @@ CLAUDE.md sections 5.1, 7 (step 2) and 10, decision B2. For each synthetic
 asset, an nn.Linear(4, 1) trained by full-batch gradient descent on the MSE
 recovers the OLS coefficients of HAR-IV within 1e-3. Inputs are standardised
 (raw, X'X is so badly conditioned that ~10^5 steps would be needed), the
-target is normalised with mu_a and sigma_a of dataset.py, and the learned
-weights are converted back to original units.
+layer outputs z_hat, the loss is losses.mse_log on y_hat = mu_a + sigma_a z_hat
+(as in train.py), and the learned weights are converted back to original units.
 """
 
 from __future__ import annotations
@@ -25,10 +25,11 @@ from volforecast.baselines import (
     predict_har,
     validation_sigma2,
 )
-from volforecast.dataset import PanelDataset, to_z
+from volforecast.dataset import PanelDataset
+from volforecast.losses import mse_log
 
 N_STEPS = 2000  # full-batch gradient steps (measured: 1e-6 after 1000, 4e-12 after 2000)
-LR = 0.1        # stable: below 2 / (largest curvature of the standardised MSE, about 8)
+LR = 0.1        # stable: below 2 / (largest curvature of the standardised MSE on z, about 8)
 
 
 @pytest.fixture(scope="module")
@@ -37,14 +38,20 @@ def har_iv_coefs(synthetic_dataset: PanelDataset) -> pd.DataFrame:
     return fit_har(ds.meta, ds.splits["train"], HAR_IV_COLUMNS)
 
 
-def _gradient_descent_fit(x: torch.Tensor, z: torch.Tensor, seed: int = 0) -> tuple[np.ndarray, float]:
-    """Train Linear(4, 1) on all examples at every step (no mini-batch noise), in float64."""
+def _gradient_descent_fit(x: torch.Tensor, y: torch.Tensor, mu: float, sigma: float,
+                          seed: int = 0) -> tuple[np.ndarray, float]:
+    """Train Linear(4, 1) on all examples at every step (no mini-batch noise), in float64.
+
+    mse_log on y_hat = mu + sigma z_hat equals sigma^2 times the MSE on z, so
+    its gradient is sigma^2 times larger: a step LR / sigma^2 follows exactly
+    the path of plain gradient descent on z.
+    """
     torch.manual_seed(seed)
     layer = torch.nn.Linear(x.shape[1], 1).double()
-    optimizer = torch.optim.SGD(layer.parameters(), lr=LR)  # plain gradient descent
+    optimizer = torch.optim.SGD(layer.parameters(), lr=LR / sigma**2)  # plain gradient descent
     for _ in range(N_STEPS):
         optimizer.zero_grad()
-        loss = ((layer(x).squeeze(1) - z) ** 2).mean()
+        loss = mse_log(mu + sigma * layer(x).squeeze(1), y)
         loss.backward()
         optimizer.step()
     return layer.weight.detach().numpy()[0], float(layer.bias.detach())
@@ -75,9 +82,9 @@ def test_linear_layer_recovers_har_iv_asset_by_asset(synthetic_dataset: PanelDat
         rows = train[tickers == ticker]
         x = ds.meta.loc[rows, HAR_IV_COLUMNS].to_numpy()  # meta's index is the row number
         m, s = x.mean(axis=0), x.std(axis=0)
-        z = to_z(ds, rows, ds.meta.loc[rows, "y"].to_numpy())
-        w, b = _gradient_descent_fit(torch.from_numpy((x - m) / s), torch.from_numpy(z))
+        y = torch.tensor(ds.meta.loc[rows, "y"].to_numpy(), dtype=torch.float64)  # a copy
         mu, sigma = ds.target_stats.loc[ticker, ["mu", "sigma"]]
+        w, b = _gradient_descent_fit(torch.from_numpy((x - m) / s), y, float(mu), float(sigma))
         coefs = _to_original_units(w, b, m, s, mu, sigma)
         assert np.allclose(coefs, har_iv_coefs.loc[ticker].to_numpy(), atol=1e-3), ticker
 

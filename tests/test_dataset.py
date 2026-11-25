@@ -7,6 +7,7 @@ import copy
 import numpy as np
 import pandas as pd
 import pytest
+import torch
 
 from volforecast.config import load_base_config, load_sweep, window_max
 from volforecast.dataset import (
@@ -14,6 +15,7 @@ from volforecast.dataset import (
     build_dataset,
     common_sample_mask,
     from_z,
+    make_loader,
     make_windows,
     split_summary,
     to_z,
@@ -118,3 +120,34 @@ def test_base_config_is_not_modified_by_build(synthetic_panel: pd.DataFrame) -> 
     before = copy.deepcopy(cfg)
     build_dataset(synthetic_panel, cfg, 132)
     assert cfg == before
+
+
+# ------------------------------------------------------------ DataLoader (phase 3)
+
+
+def _epoch_orders(ds: PanelDataset, rows: np.ndarray, seed: int, epochs: int = 2) -> list[torch.Tensor]:
+    """Row numbers in the order the loader hands them out, epoch after epoch."""
+    loader = make_loader(ds, rows, 256, seed=seed)
+    return [torch.cat([batch[0] for batch in loader]) for _ in range(epochs)]
+
+
+def test_loader_shuffles_reproducibly_and_sees_each_row_once(synthetic_dataset: PanelDataset) -> None:
+    rows = synthetic_dataset.splits["train"][:1000]
+    a, b, c = (_epoch_orders(synthetic_dataset, rows, seed) for seed in (0, 0, 1))
+    assert all(torch.equal(x, y) for x, y in zip(a, b))  # same seed: same orders
+    assert not torch.equal(a[0], c[0])                  # another seed: another order
+    assert not torch.equal(a[0], a[1])                  # a new order at each epoch
+    for order in a:
+        assert np.array_equal(np.sort(order.numpy()), np.sort(rows))  # each row exactly once
+
+
+def test_loader_without_seed_keeps_the_order_and_carries_the_target(synthetic_dataset: PanelDataset) -> None:
+    ds = synthetic_dataset
+    rows = ds.splits["val"][:600]
+    batches = list(make_loader(ds, rows, 256))
+    assert [len(b[0]) for b in batches] == [256, 256, 88]
+    r, y, mu, sigma = (torch.cat(parts).numpy() for parts in zip(*batches))
+    y_true = ds.meta["y"].to_numpy()[rows]
+    assert np.array_equal(r, rows)
+    assert np.allclose(y, y_true, atol=1e-5)  # float32
+    assert np.allclose(mu + sigma * to_z(ds, rows, y_true), y_true, atol=1e-4)
