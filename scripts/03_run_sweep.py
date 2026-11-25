@@ -1,19 +1,24 @@
-"""One-at-a-time sweep: 17 configurations x 3 seeds, resumable (CLAUDE.md section 7).
+"""One-at-a-time sweep and protocol steps 5 to 7, resumable (CLAUDE.md section 7).
 
-    python scripts/03_run_sweep.py --only reference   # phase 3: the reference GRU, 3 seeds
-    python scripts/03_run_sweep.py                    # phase 4: the whole sweep (one night)
-    python scripts/03_run_sweep.py --benchmark        # seconds per epoch of each configuration
-    python scripts/03_run_sweep.py --synthetic ...    # demo: outputs under synthetic_out/
+    python scripts/03_run_sweep.py                         # step 4: the 17 configurations x 3 seeds
+    python scripts/03_run_sweep.py --only reference        # the reference GRU only (phase 3)
+    python scripts/03_run_sweep.py --benchmark             # seconds per epoch of each configuration
+    python scripts/03_run_sweep.py --stage combination     # steps 5-6: winners, combination if >= 2
+    python scripts/03_run_sweep.py --stage prices_only     # step 7 and B7, then results/final_config.yaml
+    python scripts/03_run_sweep.py --stage ... --dry-run   # print the decisions, train nothing
+    python scripts/03_run_sweep.py --synthetic ...         # demo: outputs under synthetic_out/
 
-A run whose run_id is already in runs.csv is skipped, so an interrupted sweep
-resumes where it stopped. Validation only: runs.csv has no test column.
-Prints aggregates only, never Bloomberg rows.
+A run whose run_id is already in runs.csv is skipped, so an interrupted stage
+resumes where it stopped, and a configuration already trained by the sweep is
+reused by the later stages. The decisions come from selection.py. Validation
+only: runs.csv has no test column. Prints aggregates only, never Bloomberg rows.
 """
 
 from __future__ import annotations
 
 import argparse
 import copy
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +28,9 @@ import torch
 from volforecast.baselines import REFERENCE, baseline_forecasts, fit_baselines, validation_sigma2
 from volforecast.config import (
     CONFIG_DIR,
+    Config,
     RunSpec,
+    Sweep,
     expand_sweep,
     get_paths,
     load_base_config,
@@ -32,8 +39,37 @@ from volforecast.config import (
 )
 from volforecast.dataset import PanelDataset, build_dataset, load_panel
 from volforecast.metrics import SCALE_OF_LOSS, Forecast, make_forecast, point_metrics
-from volforecast.train import RUNS_FILE, RunContext, predict_saved, read_runs, run_one, train_model
+from volforecast.selection import (
+    FINAL_CONFIG_FILE,
+    REFERENCE_KEY,
+    Choice,
+    Groups,
+    Key,
+    SelectionError,
+    combination_spec,
+    final_choice,
+    final_config_record,
+    group_row,
+    prices_only_specs,
+    prices_only_window,
+    require_usable,
+    same_info_spec,
+    summarize,
+    winners,
+    write_final_config,
+)
+from volforecast.train import (
+    RUNS_FILE,
+    RunContext,
+    make_run_id,
+    predict_saved,
+    read_runs,
+    run_one,
+    train_model,
+)
 from volforecast.utils import code_hash, data_hash, git_commit, git_dirty
+
+STAGES = ("sweep", "combination", "prices_only")
 
 pd.set_option("display.width", 160)
 
@@ -49,7 +85,19 @@ def parse_args() -> argparse.Namespace:
                         help="train each configuration a few epochs and print the seconds per epoch "
                              "(nothing written to runs.csv)")
     parser.add_argument("--benchmark-epochs", type=int, default=2)
+    parser.add_argument("--stage", choices=STAGES, default="sweep",
+                        help="sweep (step 4, default), combination (steps 5-6), prices_only (step 7 and B7)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="with --stage combination or prices_only: print the decisions, train nothing")
     return parser.parse_args()
+
+
+def check_options(args: argparse.Namespace) -> None:
+    """--only and --benchmark belong to the sweep stage, --dry-run to the later stages."""
+    if args.stage != "sweep" and (args.only or args.benchmark):
+        raise SystemExit("--only and --benchmark apply to --stage sweep only")
+    if args.dry_run and args.stage == "sweep":
+        raise SystemExit("--dry-run applies to --stage combination and prices_only only")
 
 
 def select_specs(specs: list[RunSpec], only: list[str] | None) -> list[RunSpec]:
@@ -162,8 +210,132 @@ def report(ctx: RunContext, run_ids: list[str], horizon: int) -> None:
               f"{', '.join(f'seed {s}: {c:.4f}' for s, c in corr.items())}")
 
 
+# ------------------------------------------------------------ steps 5 to 7 (decisions C4, C7, E5)
+
+
+def group_ids(ctx: RunContext, specs: list[RunSpec], seeds: list[int]) -> Groups:
+    """run_id of every (configuration, seed), recomputed from the configuration (decision C4)."""
+    return {(s.hp, s.value): {seed: make_run_id(s.config, seed, ctx.data_hash, ctx.code_hash, ctx.ds.w_max)
+                              for seed in seeds} for s in specs}
+
+
+def summarize_specs(ctx: RunContext, specs: list[RunSpec], seeds: list[int]) -> tuple[pd.DataFrame, Groups]:
+    """Validation summary of these configurations, read from runs.csv."""
+    groups = group_ids(ctx, specs, seeds)
+    return summarize(read_runs(ctx.results / RUNS_FILE), groups), groups
+
+
+def print_summary(title: str, table: pd.DataFrame) -> None:
+    """Seeds ok, failed and missing; mean and std (ddof=1) of the validation MSE log."""
+    print(f"\n{title}")
+    columns = ["ok", "failed", "missing", "mean", "std"]
+    print(table[columns].to_string(float_format=lambda x: f"{x:.4f}") if len(table) else "  (none)")
+
+
+@dataclass(frozen=True)
+class Decision:
+    """Steps 5 and 6 read from runs.csv: the reference, the final configuration, the tables."""
+
+    reference: Choice
+    final: Choice
+    reason: str
+    tables: dict[str, pd.DataFrame]
+
+
+def decide_final(ctx: RunContext, cfg: Config, sweep: Sweep, seeds: list[int]) -> Decision:
+    """Steps 5 and 6; with at least 2 winning values, the combination must be trained already."""
+    specs = {(s.hp, s.value): s for s in expand_sweep(cfg, sweep)}
+    summary, groups = summarize_specs(ctx, list(specs.values()), seeds)
+    tables = {"sweep": summary, "winners": winners(summary)}
+    combination = None
+    if len(tables["winners"]) >= 2:
+        spec = combination_spec(cfg, sweep, tables["winners"])
+        tables["combination"], more = summarize_specs(ctx, [spec], seeds)
+        specs[(spec.hp, spec.value)] = spec
+        groups.update(more)
+        combination = tables["combination"].iloc[0]
+    key, reason = final_choice(summary, tables["winners"], combination)
+    every = pd.concat([t for name, t in tables.items() if name != "winners"])
+
+    def choice(k: Key) -> Choice:  # a function defined inside another one, to share its variables
+        return Choice(specs[k], groups[k], group_row(every, k))
+
+    return Decision(choice(REFERENCE_KEY), choice(key), reason, tables)
+
+
+def print_decision(d: Decision) -> None:
+    """The final configuration, why it was chosen, and its validation MSE log."""
+    s = d.final.summary
+    print(f"\nFinal configuration: {d.final.spec.hp}={d.final.spec.value} ({d.reason}); "
+          f"val MSE log {s['mean']:.4f} +/- {s['std']:.4f}", flush=True)
+
+
+def stage_combination(ctx: RunContext, cfg: Config, sweep: Sweep, seeds: list[int], dry_run: bool) -> None:
+    """Steps 5 and 6: winning values, then their combination if at least 2 values win (C4)."""
+    summary, _ = summarize_specs(ctx, expand_sweep(cfg, sweep), seeds)
+    print_summary("Sweep, validation MSE log over the seeds", summary)
+    win = winners(summary)
+    print_summary("Winning values (step 5), best first", win)
+    if len(win) < 2:
+        print("\nFewer than 2 winning values: no combination to train (decision C4).")
+    else:
+        spec = combination_spec(cfg, sweep, win)
+        print(f"\nCombination (step 6): {spec.value}", flush=True)
+        if dry_run:
+            return
+        run_all(ctx, [spec], seeds)
+    print_decision(decide_final(ctx, cfg, sweep, seeds))
+
+
+def stage_prices_only(ctx: RunContext, cfg: Config, sweep: Sweep, seeds: list[int], dry_run: bool) -> None:
+    """Step 7 and decision B7: the final configuration with info=prices at every window, and with
+    HAR-IV's information (info=prices_iv1m); then writes final_config.yaml."""
+    decision = decide_final(ctx, cfg, sweep, seeds)
+    print_decision(decision)
+    prices = {(s.hp, s.value): s for s in prices_only_specs(decision.final.spec, sweep)}
+    same = same_info_spec(decision.final.spec)
+    if not dry_run:
+        run_all(ctx, [*prices.values(), same], seeds)  # runs already in runs.csv are skipped
+    table, groups = summarize_specs(ctx, list(prices.values()), seeds)
+    print_summary("Prices-only windows, step 7 (missing = still to train)", table)
+    same_table, same_groups = summarize_specs(ctx, [same], seeds)
+    print_summary("Same information as HAR-IV, info=prices_iv1m (decision B7)", same_table)
+    if dry_run:
+        return
+    key, same_key = prices_only_window(table), (same.hp, same.value)
+    require_usable(group_row(same_table, same_key), "same-information network")
+    networks = {"reference": decision.reference,
+                "prices_only": Choice(prices[key], groups[key], group_row(table, key)),
+                "same_info": Choice(same, same_groups[same_key], group_row(same_table, same_key))}
+    fingerprints = {"code_hash": ctx.code_hash, "data_hash": ctx.data_hash, "git_commit": ctx.git_commit}
+    record = final_config_record(decision.final, decision.reason, networks,
+                                 {**decision.tables, "prices_only": table, "same_info": same_table},
+                                 fingerprints)
+    write_final_config(ctx.results / FINAL_CONFIG_FILE, record)
+    print(f"\nPrices-only window: {key[1]}. Written to {ctx.results / FINAL_CONFIG_FILE}")
+
+
+# ------------------------------------------------------------ main
+
+
+def run_stage(ctx: RunContext, args: argparse.Namespace, cfg: Config, sweep: Sweep,
+              specs: list[RunSpec]) -> None:
+    """Run the chosen stage; a decision the rule cannot take stops with a plain message."""
+    seeds = cfg["train"]["seeds"]
+    try:
+        if args.stage == "sweep":
+            report(ctx, run_all(ctx, specs, seeds), cfg["horizon"])
+        elif args.stage == "combination":
+            stage_combination(ctx, cfg, sweep, seeds, args.dry_run)
+        else:
+            stage_prices_only(ctx, cfg, sweep, seeds, args.dry_run)
+    except SelectionError as err:
+        raise SystemExit(f"\nCannot decide: {err}") from None
+
+
 def main() -> None:
     args = parse_args()
+    check_options(args)
     cfg = load_base_config(args.config)
     sweep = load_sweep(cfg, args.config.parent / "sweep.yaml")
     paths = get_paths(cfg, synthetic=args.synthetic)
@@ -176,12 +348,12 @@ def main() -> None:
         run_benchmark(ds, specs, args.benchmark_epochs, paths.results)
         return
     ctx = RunContext(ds, data_hash(panel), code_hash(), git_commit(), paths.results, paths.models)
-    print(f"{len(specs)} configurations x {len(cfg['train']['seeds'])} seeds | "
-          f"train_stride {cfg['train']['train_stride']} | code {ctx.code_hash} | data {ctx.data_hash}")
+    what = (f"{len(specs)} configurations x {len(cfg['train']['seeds'])} seeds" if args.stage == "sweep"
+            else f"stage {args.stage}" + (" (dry run)" if args.dry_run else ""))
+    print(f"{what} | train_stride {cfg['train']['train_stride']} | code {ctx.code_hash} | data {ctx.data_hash}")
     # reproducibility check: same torch and same number of threads give the same runs
     print(f"torch {torch.__version__}, {torch.get_num_threads()} threads | git {ctx.git_commit}", flush=True)
-    run_ids = run_all(ctx, specs, cfg["train"]["seeds"])
-    report(ctx, run_ids, cfg["horizon"])
+    run_stage(ctx, args, cfg, sweep, specs)
 
 
 if __name__ == "__main__":
