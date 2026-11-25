@@ -1,0 +1,44 @@
+# Reference configuration (CLAUDE.md sections 2, 4, 6, 7, 9).
+# Paths are relative to the repository root.
+# YAML pitfall: write 1.0e-3, not 1e-3 (PyYAML reads 1e-3 as a string).
+
+paths:
+  raw_xlsx: data/raw/bbg_raw_20261116.xlsx
+  processed: data/processed
+  results: results
+  models: models
+
+synthetic:
+  root: synthetic_out     # with --synthetic, every output goes under this folder
+  n_assets: 6
+  seed: 0
+
+universe:
+  iv_start_before: 2010-01-01   # keep an asset if its 4 IV fields are filled before this date
+
+dates:
+  train_end: 2015-12-31   # train: target_end <= train_end
+  val_start: 2016-01-01   # val:   date >= val_start and target_end <= val_end
+  val_end: 2019-12-31
+  test_start: 2020-01-01  # test:  date >= test_start
+
+horizon: 21               # trading days covered by the target y_t
+
+model:
+  arch: gru
+  hidden: 32
+  info: full
+  loss: mse_log
+  scheme: pooled
+  window: 22
+  dropout: 0.1
+  weight_decay: 0.0
+
+train:
+  lr: 1.0e-3
+  batch: 256
+  max_epochs: 100
+  patience: 10
+  grad_clip: 1.0
+  seeds: [0, 1, 2]
+  train_stride: 1

@@ -1,0 +1,25 @@
+# Bloomberg data and anything derived from it: never committed (CLAUDE.md section 12)
+data/
+cache/
+reference/
+results/test/predictions*
+*.xlsx
+*.ods
+*.parquet
+*.pkl
+
+# Model weights
+models/
+*.pt
+
+# Outputs of the --synthetic demo (CLAUDE.md section 9)
+synthetic_out/
+
+# Python and tooling
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+.pytest_cache/
+*.egg-info/
+build/
+dist/

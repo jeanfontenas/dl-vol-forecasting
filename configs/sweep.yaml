@@ -1,0 +1,39 @@
+# One-at-a-time sweep around the reference configuration (CLAUDE.md section 7).
+# Each hyperparameter lists named values; each value gives the model
+# parameters it overrides in configs/base.yaml. The reference value appears
+# in every list but is trained only once: 17 distinct configurations.
+
+hyperparameters:
+  arch:
+    mlp: {arch: mlp}
+    cnn: {arch: cnn}
+    lstm: {arch: lstm}
+    gru: {arch: gru}                    # reference
+    transformer: {arch: transformer}
+
+  info:
+    prices: {info: prices}
+    prices_iv1m: {info: prices_iv1m}
+    full: {info: full}                  # reference
+
+  loss:
+    mse_log: {loss: mse_log}            # reference
+    mse_var: {loss: mse_var}
+    qlike: {loss: qlike}
+
+  scheme:
+    pooled: {scheme: pooled}            # reference
+    per_asset: {scheme: per_asset}
+
+  window:
+    "5": {window: 5}
+    "22": {window: 22}                  # reference
+    "66": {window: 66}
+    "132": {window: 132}                # W_MAX: largest window of the grid
+
+  regularization:
+    none: {dropout: 0.0, weight_decay: 0.0}
+    dropout_0.1: {dropout: 0.1, weight_decay: 0.0}      # reference
+    dropout_0.3: {dropout: 0.3, weight_decay: 0.0}
+    wd_1e-4: {dropout: 0.0, weight_decay: 1.0e-4}
+    wd_1e-3: {dropout: 0.0, weight_decay: 1.0e-3}

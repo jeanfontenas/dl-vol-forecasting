@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "volforecast"
+version = "0.1.0"
+description = "Do option markets know before? Deep learning vs. HAR-IV for realized volatility forecasting"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy",
+    "pandas",
+    "pyarrow",       # parquet files
+    "openpyxl",      # Bloomberg .xlsx export
+    "pyyaml",        # configs/*.yaml
+    "torch",         # CPU build (the PyPI wheel for Windows is CPU-only)
+    "scipy",
+    "statsmodels",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "nbstripout",    # git filter that strips notebook outputs at commit time
+    "ipykernel",     # runs the notebooks inside VS Code
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: long-running test (e.g. a network memorising 256 samples)",
+]
