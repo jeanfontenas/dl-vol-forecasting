@@ -22,9 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-RAW_COLUMNS = ["date", "open", "high", "low", "close", "iv1m", "iv3m", "iv90", "iv110", "ticker"]
-PRICE_FIELDS = ["open", "high", "low", "close"]
-IV_FIELDS = ["iv1m", "iv3m", "iv90", "iv110"]
+from volforecast.data import IV_FIELDS, PRICE_FIELDS, RAW_COLUMNS, gk_turbulence
 
 START, END = "2005-01-03", "2026-11-16"
 LATE_PRICE_START = "2008-06-02"  # late entrant, kept by the universe rule
@@ -43,7 +41,8 @@ ANOMALY_COUNTS = {
     "open_outside_range": 2,  # open far above the high: Garman-Klass < 0 (open point C1)
     "iv_too_low": 1,          # 1.18, like NKY on 2024-02-07
     "iv_too_high": 1,
-    "iv_spike": 3,            # one-day x3 jump of IV1M (ln 3 > ln 2.5)
+    "iv_spike": 3,            # IV1M = 3 x median of the 10 previous rows (ln 3 > ln 2.5)
+    "iv_jump_turbulent": 2,   # same jump on a turbulent day: a genuine jump, rule 4 keeps it
     "iv_gap_short": 3,        # 3 missing days: filled by ffill(limit=5)
     "iv_gap_long": 1,         # 8 missing days: the last 3 stay missing
     "skew_zero": 3,           # IV90 = IV110
@@ -196,8 +195,10 @@ def _pick_anchors(raw: pd.DataFrame, k: int, rng: np.random.Generator) -> np.nda
     """Pick k rows on a 30-row grid per asset, so that anomalies never overlap.
 
     An anchor needs IVs 30 rows earlier (clean history for the spike median),
-    30 rows left in its asset (room for the 8-day gap), and an IV1M in [10, 80]
-    so that a x3 spike stays below 300 and only the spike rule can catch it.
+    30 rows left in its asset (room for the 8-day gap), and a median IV1M of
+    the 10 previous rows in [10, 80], so that a spike (3 x that median) stays
+    below 300 and only the spike rule can catch it. The day must also be calm
+    (Garman-Klass below 2 x its recent median), so that rule 4 removes a spike.
     """
     by_asset = raw.groupby("ticker")
     pos = by_asset.cumcount()  # row number inside each asset
@@ -206,9 +207,27 @@ def _pick_anchors(raw: pd.DataFrame, k: int, rng: np.random.Generator) -> np.nda
         (pos % ANCHOR_SPACING == 0)
         & (pos + ANCHOR_SPACING < size)
         & by_asset["iv1m"].shift(ANCHOR_SPACING).notna()
-        & raw["iv1m"].between(10, 80)
+        & _previous_median_iv1m(raw).between(10, 80)
+        & (gk_turbulence(raw) < 2)
     )
     return rng.choice(raw.index[eligible], size=k, replace=False)
+
+
+def _previous_median_iv1m(raw: pd.DataFrame) -> pd.Series:
+    """Median IV1M of the 10 previous rows of the same asset."""
+    return raw.groupby("ticker")["iv1m"].transform(lambda s: s.shift(1).rolling(10).median())
+
+
+def _widen_range(raw: pd.DataFrame, r: int) -> None:
+    """Turbulent day: ln(H/L) = 4 x the widest range of the 22 previous rows.
+
+    Garman-Klass then exceeds 15 x its recent median (> 4), O and C stay in [L, H].
+    """
+    width = 4 * np.log(raw.loc[r - 22:r - 1, "high"] / raw.loc[r - 22:r - 1, "low"]).max()
+    body_high = max(raw.at[r, "open"], raw.at[r, "close"])
+    body_low = min(raw.at[r, "open"], raw.at[r, "close"])
+    raw.at[r, "high"] = body_high * np.exp(width / 2)
+    raw.at[r, "low"] = body_low * np.exp(-width / 2)
 
 
 def _apply_anomaly(raw: pd.DataFrame, kind: str, r: int) -> list[int]:
@@ -231,7 +250,10 @@ def _apply_anomaly(raw: pd.DataFrame, kind: str, r: int) -> list[int]:
     elif kind == "iv_too_high":
         raw.at[r, "iv1m"] = 350.0
     elif kind == "iv_spike":
-        raw.at[r, "iv1m"] *= 3.0
+        raw.at[r, "iv1m"] = 3.0 * raw.loc[r - 10:r - 1, "iv1m"].median()  # same asset: pos >= 30
+    elif kind == "iv_jump_turbulent":
+        raw.at[r, "iv1m"] = 3.0 * raw.loc[r - 10:r - 1, "iv1m"].median()
+        _widen_range(raw, r)
     elif kind == "skew_zero":
         raw.loc[r, ["iv90", "iv110"]] = raw.at[r, "iv1m"]
     else:
