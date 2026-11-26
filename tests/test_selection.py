@@ -15,6 +15,11 @@ import yaml
 from volforecast.config import Config, RunSpec, Sweep, expand_sweep
 from volforecast.selection import (
     REFERENCE_KEY,
+    VERDICT_FAILED,
+    VERDICT_NO,
+    VERDICT_NOT_BEST,
+    VERDICT_REFERENCE,
+    VERDICT_RETAINED,
     Choice,
     Groups,
     Key,
@@ -24,14 +29,18 @@ from volforecast.selection import (
     final_choice,
     final_config_record,
     group_row,
+    hp_table,
     prices_only_specs,
     prices_only_window,
     require_usable,
+    rule_threshold,
+    run_groups,
     same_info_spec,
     summarize,
     winners,
     write_final_config,
 )
+from volforecast.train import make_run_id
 
 MISSING = "missing"  # a run not trained yet
 REF = [0.383, 0.382, 0.384]  # mean 0.383, standard deviation (ddof=1) 0.001
@@ -96,6 +105,43 @@ def test_winners_keep_the_lowest_mean_per_hyperparameter() -> None:
         ("window", "66"): [0.3795, 0.3805, 0.3815],      # wins
     })
     assert list(winners(table).index) == [("arch", "transformer"), ("window", "66")]  # sorted by mean
+
+
+@pytest.mark.parametrize("values", [[0.380, 0.381, 0.382], [0.3815, 0.3825, 0.3835], [0.377, 0.381, 0.385]])
+def test_rule_threshold_agrees_with_beats(values: list[float]) -> None:
+    table = _summary({REFERENCE_KEY: REF, ("arch", "lstm"): values})
+    lstm, ref = group_row(table, ("arch", "lstm")), group_row(table, REFERENCE_KEY)
+    assert rule_threshold(lstm, ref) == pytest.approx(0.383 - max(lstm["std"], 0.001))
+    assert beats(lstm, ref) is bool(lstm["mean"] < rule_threshold(lstm, ref))  # bool(): a NumPy boolean otherwise
+
+
+def test_hp_table_lists_the_values_of_sweep_yaml_with_their_verdict(base_config: Config,
+                                                                    sweep_config: Sweep) -> None:
+    table = hp_table(_summary({
+        REFERENCE_KEY: REF,                               # window 22
+        ("window", "5"): [0.380, 0.381, 0.382],           # beats the reference, but 66 is lower
+        ("window", "66"): [0.379, 0.380, 0.381],          # retained
+        ("window", "132"): [0.30, 0.30, None],            # lowest values, but a failed seed (C7)
+        ("arch", "lstm"): [0.3815, 0.3825, 0.3835],       # another hyperparameter: not in the table
+    }), sweep_config, base_config, "window")
+    assert list(table.index) == ["5", "22", "66", "132"]  # sweep.yaml order, the reference at its place
+    assert list(table["verdict"]) == [VERDICT_NOT_BEST, VERDICT_REFERENCE, VERDICT_RETAINED, VERDICT_FAILED]
+    assert table.loc["66", "threshold"] == pytest.approx(0.382)    # 0.383 - max(0.001, 0.001)
+    assert table.loc["66", "margin"] == pytest.approx(0.002)       # threshold - mean > 0: it beats
+    assert np.isnan(table.loc["22", "threshold"])
+    no = hp_table(_summary({REFERENCE_KEY: REF, ("arch", "lstm"): [0.3815, 0.3825, 0.3835]}),
+                  {"arch": {"gru": {"arch": "gru"}, "lstm": {"arch": "lstm"}}}, base_config, "arch")
+    assert list(no["verdict"]) == [VERDICT_REFERENCE, VERDICT_NO] and no.loc["lstm", "margin"] < 0
+
+
+def test_run_groups_recompute_the_run_ids(base_config: Config, sweep_config: Sweep) -> None:
+    specs = expand_sweep(base_config, sweep_config)
+    fingerprints = {"data_hash": "d", "code_hash": "c"}
+    groups = run_groups(specs, [0, 2], fingerprints, 132)
+    assert len(groups) == 17 and list(groups[REFERENCE_KEY]) == [0, 2]
+    prices = next(s for s in specs if (s.hp, s.value) == ("info", "prices"))
+    assert groups[("info", "prices")][2] == make_run_id(prices.config, 2, "d", "c", 132)
+    assert len({i for g in groups.values() for i in g.values()}) == 34  # every run_id differs
 
 
 def test_winners_wait_for_every_run_and_may_be_empty() -> None:

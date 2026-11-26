@@ -23,6 +23,7 @@ import pandas as pd
 import yaml
 
 from volforecast.config import Config, RunSpec, Sweep, validate_model
+from volforecast.train import make_run_id
 
 Key = tuple[str, str]  # (hp, value), e.g. ("window", "66")
 Groups = dict[Key, dict[int, str]]  # group -> seed -> run_id
@@ -31,6 +32,12 @@ COMBINATION_HP = "combination"
 PRICES_ONLY_HP = "prices_only"
 SAME_INFO_HP = "same_info"
 SAME_INFO = "prices_iv1m"  # lgk and liv1, like HAR-IV, plus ret (decision B7)
+# Verdicts of the per-hyperparameter table (notebook 02 and the figures)
+VERDICT_REFERENCE = "reference"
+VERDICT_RETAINED = "retained"
+VERDICT_NOT_BEST = "beats the reference, another value is lower"  # decision C4
+VERDICT_FAILED = "not retained: a seed failed or is missing"      # decision C7
+VERDICT_NO = "not retained"
 FINAL_CONFIG_FILE = "final_config.yaml"
 FINAL_CONFIG_HEADER = (
     "# Written by scripts/03_run_sweep.py --stage prices_only (CLAUDE.md section 7, steps 5 to 7, B7).\n"
@@ -68,6 +75,14 @@ def summarize(runs: pd.DataFrame, groups: Groups) -> pd.DataFrame:
                      "missing": len(by_seed) - len(found),
                      "mean": ok.mean(), "std": ok.std(ddof=1)})
     return pd.DataFrame(rows).set_index(["hp", "value"])
+
+
+def run_groups(specs: list[RunSpec], seeds: list[int], fingerprints: dict[str, str], w_max: int) -> Groups:
+    """run_id of every (configuration, seed), recomputed from the configuration (decision C4)
+    and the fingerprints written in final_config.yaml: no need to load the panel."""
+    return {(s.hp, s.value): {seed: make_run_id(s.config, seed, fingerprints["data_hash"],
+                                                fingerprints["code_hash"], w_max)
+                              for seed in seeds} for s in specs}
 
 
 def group_row(table: pd.DataFrame, key: Key) -> pd.Series:
@@ -121,6 +136,46 @@ def winners(summary: pd.DataFrame) -> pd.DataFrame:
     beat = [key for key, group in summary.iterrows() if key != REFERENCE_KEY and beats(group, reference)]
     ranked = summary.loc[beat].sort_values("mean", kind="stable")  # stable: equal means keep the sweep order
     return ranked.groupby(level="hp", sort=False).head(1)
+
+
+def rule_threshold(candidate: pd.Series, opponent: pd.Series) -> float:
+    """Step 5: the mean a candidate must go below to beat its opponent,
+    mean(opponent) - max(std(candidate), std(opponent)). For display: beats() decides."""
+    return float(opponent["mean"] - np.max([candidate["std"], opponent["std"]]))
+
+
+def _is_reference_value(base: Config, overrides: dict[str, Any]) -> bool:
+    """True if this value of sweep.yaml leaves the reference model unchanged."""
+    return all(base["model"][k] == v for k, v in overrides.items())
+
+
+def _verdict(key: Key, group: pd.Series, reference: pd.Series, retained: set[Key]) -> str:
+    """Step 5 for one value, in words (decisions C4 and C7)."""
+    if key == REFERENCE_KEY:
+        return VERDICT_REFERENCE
+    if key in retained:
+        return VERDICT_RETAINED
+    if not usable(group):
+        return VERDICT_FAILED
+    return VERDICT_NOT_BEST if beats(group, reference) else VERDICT_NO
+
+
+def hp_table(summary: pd.DataFrame, sweep: Sweep, base: Config, hp: str) -> pd.DataFrame:
+    """Step 5 for one hyperparameter: its values in the order of sweep.yaml (the reference at
+    its place), mean and std (ddof=1) over the seeds, threshold of the rule, margin
+    (threshold - mean: > 0 means the value beats the reference) and verdict."""
+    reference = group_row(summary, REFERENCE_KEY)
+    retained = set(winners(summary).index)
+    rows = []
+    for value, overrides in sweep[hp].items():
+        key = REFERENCE_KEY if _is_reference_value(base, overrides) else (hp, value)
+        group = group_row(summary, key)
+        threshold = np.nan if key == REFERENCE_KEY else rule_threshold(group, reference)
+        rows.append({"value": value, "ok": int(group["ok"]), "failed": int(group["failed"]),
+                     "mean": group["mean"], "std": group["std"], "threshold": threshold,
+                     "margin": threshold - group["mean"],
+                     "verdict": _verdict(key, group, reference, retained)})
+    return pd.DataFrame(rows).set_index("value")
 
 
 # ------------------------------------------------------------ step 6: combination
