@@ -19,17 +19,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from volforecast.baselines import (
-    HAR_IV_COLUMNS,
-    REFERENCE,
-    baseline_forecasts,
-    fit_baselines,
-    validation_sigma2,
-)
+from volforecast.baselines import HAR_IV_COLUMNS, REFERENCE, fit_baselines
 from volforecast.config import CONFIG_DIR, Config, get_paths, load_base_config, load_sweep, window_max
-from volforecast.dataset import PanelDataset, build_dataset, load_panel, split_summary
-from volforecast.metrics import Forecast, dm_vs_reference, point_metrics, r2_vs_reference
-from volforecast.strategy import overlap_summary, strategy_positions, strategy_summary
+from volforecast.dataset import build_dataset, load_panel, split_summary
+from volforecast.evaluation import baseline_split_forecasts, dm_table, summary_table
+from volforecast.strategy import overlap_summary
 
 pd.set_option("display.width", 160)
 
@@ -42,48 +36,8 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-# ------------------------------------------------------------ evaluation
-
-
-def validation_forecasts(ds: PanelDataset, coefs: dict[str, pd.DataFrame]) -> dict[str, Forecast]:
-    """Forecasts of the 3 baselines on the validation split, on both scales."""
-    rows = ds.splits["val"]
-    sigma2 = validation_sigma2(ds.meta, rows, coefs)
-    return baseline_forecasts(ds.meta, rows, coefs, sigma2)
-
-
-def metrics_table(ds: PanelDataset, forecasts: dict[str, Forecast], cfg: Config) -> pd.DataFrame:
-    """Metrics 1 to 4 per baseline, with sigma2_val (needed later to convert test forecasts)."""
-    y = ds.meta["y"].to_numpy()[ds.splits["val"]]
-    ref = forecasts[REFERENCE]
-    rows = {name: {"sigma2_val": f.sigma2, **point_metrics(y, f, cfg["horizon"]),
-                   **r2_vs_reference(y, f, ref)}
-            for name, f in forecasts.items()}
-    return pd.DataFrame.from_dict(rows, orient="index").rename_axis("model")
-
-
-def dm_table(ds: PanelDataset, forecasts: dict[str, Forecast], cfg: Config) -> pd.DataFrame:
-    """Metric 5: each baseline against HAR-IV."""
-    rows = ds.splits["val"]
-    meta, y = ds.meta.iloc[rows], ds.meta["y"].to_numpy()[rows]
-    tables = [dm_vs_reference(meta, y, f, forecasts[REFERENCE], cfg["evaluation"])
-              for name, f in forecasts.items() if name != REFERENCE]
-    return pd.concat(tables, ignore_index=True)
-
-
-def strategy_table(ds: PanelDataset, forecasts: dict[str, Forecast],
-                   cfg: Config) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Metric 6 per baseline (raw IV excluded, decision B5) plus "always short"."""
-    s, rows = cfg["strategy"], ds.splits["val"]
-    results = {}
-    for name, f in forecasts.items():
-        if name == "raw_iv":
-            continue  # its yhat_mean is liv1: the signal is never true
-        positions = strategy_positions(ds.meta, rows, f.mean, s["holding_days"])
-        results[name] = strategy_summary(positions, s["periods_per_year"])
-    always = strategy_positions(ds.meta, rows, None, s["holding_days"])
-    results["always_short"] = strategy_summary(always, s["periods_per_year"])
-    return pd.DataFrame.from_dict(results, orient="index").rename_axis("model"), always
+# The metrics are computed by volforecast.evaluation, the same code as for the
+# networks (03_run_sweep.py --stage report) and for the test (04_final_test.py).
 
 
 # ------------------------------------------------------------ outputs
@@ -133,7 +87,7 @@ def print_stride_check(panel: pd.DataFrame, cfg: Config, w_max: int) -> None:
     full_cfg = copy.deepcopy(cfg)
     full_cfg["train"]["train_stride"] = 1
     ds = build_dataset(panel, full_cfg, w_max)
-    f = validation_forecasts(ds, fit_baselines(ds.meta, ds.splits["train"]))[REFERENCE]
+    f = baseline_split_forecasts(ds, fit_baselines(ds.meta, ds.splits["train"]), "val")[REFERENCE]
     y = ds.meta["y"].to_numpy()[ds.splits["val"]]
     print(f"\n(info) HAR-IV val MSE without stride: {np.mean((y - f.med) ** 2):.4f}")
 
@@ -146,13 +100,9 @@ def main() -> None:
     panel = load_panel(paths.processed)
     ds = build_dataset(panel, cfg, w_max)
     coefs = fit_baselines(ds.meta, ds.splits["train"])
-    forecasts = validation_forecasts(ds, coefs)  # validation only
-    strategy, always_short = strategy_table(ds, forecasts, cfg)
-    metrics = (metrics_table(ds, forecasts, cfg)
-               .join(strategy.add_prefix("strat_"), how="outer")
-               .reindex([*forecasts, "always_short"])
-               .astype({"n": "Int64", "strat_months": "Int64", "strat_positions": "Int64"}))
-    dm = dm_table(ds, forecasts, cfg)
+    forecasts = baseline_split_forecasts(ds, coefs, "val")  # validation only
+    metrics, always_short = summary_table(ds, "val", forecasts, cfg)
+    dm = dm_table(ds, "val", forecasts, cfg)
     sizes = split_summary(ds)
     write_outputs(paths.results, sizes, metrics, dm, coefs)
     print_tables(sizes, metrics, dm, coefs, overlap_summary(always_short))

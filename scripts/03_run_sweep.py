@@ -5,6 +5,7 @@
     python scripts/03_run_sweep.py --benchmark             # seconds per epoch of each configuration
     python scripts/03_run_sweep.py --stage combination     # steps 5-6: winners, combination if >= 2
     python scripts/03_run_sweep.py --stage prices_only     # step 7 and B7, then results/final_config.yaml
+    python scripts/03_run_sweep.py --stage report          # the 6 metrics on validation, results/validation/
     python scripts/03_run_sweep.py --stage ... --dry-run   # print the decisions, train nothing
     python scripts/03_run_sweep.py --synthetic ...         # demo: outputs under synthetic_out/
 
@@ -38,6 +39,15 @@ from volforecast.config import (
     window_max,
 )
 from volforecast.dataset import PanelDataset, build_dataset, load_panel
+from volforecast.evaluation import (
+    NETWORKS,
+    baseline_split_forecasts,
+    evaluate,
+    evaluated_networks,
+    network_forecasts,
+    print_evaluation,
+    write_tables,
+)
 from volforecast.metrics import SCALE_OF_LOSS, Forecast, make_forecast, point_metrics
 from volforecast.selection import (
     FINAL_CONFIG_FILE,
@@ -52,6 +62,7 @@ from volforecast.selection import (
     group_row,
     prices_only_specs,
     prices_only_window,
+    read_final_config,
     require_usable,
     same_info_spec,
     summarize,
@@ -67,9 +78,11 @@ from volforecast.train import (
     run_one,
     train_model,
 )
+from volforecast.strategy import overlap_summary
 from volforecast.utils import code_hash, data_hash, git_commit, git_dirty
 
-STAGES = ("sweep", "combination", "prices_only")
+STAGES = ("sweep", "combination", "prices_only", "report")
+VALIDATION_DIR = "validation"  # results/validation/: the tables of --stage report
 
 pd.set_option("display.width", 160)
 
@@ -86,7 +99,8 @@ def parse_args() -> argparse.Namespace:
                              "(nothing written to runs.csv)")
     parser.add_argument("--benchmark-epochs", type=int, default=2)
     parser.add_argument("--stage", choices=STAGES, default="sweep",
-                        help="sweep (step 4, default), combination (steps 5-6), prices_only (step 7 and B7)")
+                        help="sweep (step 4, default), combination (steps 5-6), prices_only (step 7 and B7), "
+                             "report (the 6 metrics on the validation split)")
     parser.add_argument("--dry-run", action="store_true",
                         help="with --stage combination or prices_only: print the decisions, train nothing")
     return parser.parse_args()
@@ -96,7 +110,7 @@ def check_options(args: argparse.Namespace) -> None:
     """--only and --benchmark belong to the sweep stage, --dry-run to the later stages."""
     if args.stage != "sweep" and (args.only or args.benchmark):
         raise SystemExit("--only and --benchmark apply to --stage sweep only")
-    if args.dry_run and args.stage == "sweep":
+    if args.dry_run and args.stage in ("sweep", "report"):
         raise SystemExit("--dry-run applies to --stage combination and prices_only only")
 
 
@@ -315,6 +329,27 @@ def stage_prices_only(ctx: RunContext, cfg: Config, sweep: Sweep, seeds: list[in
     print(f"\nPrices-only window: {key[1]}. Written to {ctx.results / FINAL_CONFIG_FILE}")
 
 
+# ------------------------------------------------------------ report on the validation split
+
+
+def stage_report(ctx: RunContext, cfg: Config) -> None:
+    """The 6 metrics on the validation split for the models of the test (section 7, step 9;
+    decisions F1, B7, C5); writes results/validation/*.csv. Validation only."""
+    final_config = read_final_config(ctx.results / FINAL_CONFIG_FILE)
+    kept = evaluated_networks(final_config)
+    for name in NETWORKS:
+        if name not in kept:
+            twin = next(k for k, r in kept.items() if r["run_ids"] == final_config[NETWORKS[name]]["run_ids"])
+            print(f"{name}: same runs as {twin}, shown once (decision B7)")
+    baselines = baseline_split_forecasts(ctx.ds, fit_baselines(ctx.ds.meta, ctx.ds.splits["train"]), "val")
+    networks, seeds = network_forecasts(ctx.ds, ctx.models, final_config, "val")
+    tables, always = evaluate(ctx.ds, "val", {**baselines, **networks}, cfg)
+    tables["seeds"] = seeds
+    write_tables(ctx.results / VALIDATION_DIR, tables)
+    print_evaluation("Validation", tables, overlap_summary(always))
+    print(f"\nWritten to {ctx.results / VALIDATION_DIR}")
+
+
 # ------------------------------------------------------------ main
 
 
@@ -327,8 +362,10 @@ def run_stage(ctx: RunContext, args: argparse.Namespace, cfg: Config, sweep: Swe
             report(ctx, run_all(ctx, specs, seeds), cfg["horizon"])
         elif args.stage == "combination":
             stage_combination(ctx, cfg, sweep, seeds, args.dry_run)
-        else:
+        elif args.stage == "prices_only":
             stage_prices_only(ctx, cfg, sweep, seeds, args.dry_run)
+        else:
+            stage_report(ctx, cfg)
     except SelectionError as err:
         raise SystemExit(f"\nCannot decide: {err}") from None
 

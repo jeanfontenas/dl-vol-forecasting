@@ -236,3 +236,11 @@ def write_final_config(path: Path, record: dict[str, Any]) -> None:
     with open(path, "w", encoding="utf-8") as f:
         f.write(FINAL_CONFIG_HEADER)
         yaml.safe_dump(record, f, sort_keys=False, allow_unicode=True)
+
+
+def read_final_config(path: Path) -> dict[str, Any]:
+    """final_config.yaml as written by write_final_config; stops if step 7 has not run yet."""
+    if not path.exists():
+        raise SelectionError(f"{path} not found: run --stage prices_only first")
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f)
