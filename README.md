@@ -202,10 +202,6 @@ tests/        pytest suite, on synthetic data
 - **Notes.** Adam's weight decay is an L2 penalty, not AdamW's decoupled decay. The CNN's receptive
   field (31 days) exceeds the reference window of 22 days: the extra days are causal zero padding.
 
-## Acknowledgement
-
-We used Claude, Anthropic's AI assistant, to help us write the code. We reviewed all of it, and we
-made every design and modelling decision ourselves.
 
 ## Licence
 
