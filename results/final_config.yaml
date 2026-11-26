@@ -1,0 +1,235 @@
+# Written by scripts/03_run_sweep.py --stage prices_only (CLAUDE.md section 7, steps 5 to 7, B7).
+# Validation only: no test metric before the FREEZE commit.
+final:
+  hp: info
+  value: prices_iv1m
+  model:
+    arch: gru
+    hidden: 32
+    info: prices_iv1m
+    loss: mse_log
+    scheme: pooled
+    window: 22
+    dropout: 0.1
+    weight_decay: 0.0
+  run_ids:
+    0: dd937e0874ab321f
+    1: 1fd1f79b2449d282
+    2: d62b521581764b92
+  val_mse_log_mean: 0.3802210063611391
+  val_mse_log_std: 0.000858534781325189
+  reason: 'the combination does not beat both: the best single change is kept'
+reference:
+  hp: reference
+  value: reference
+  model:
+    arch: gru
+    hidden: 32
+    info: full
+    loss: mse_log
+    scheme: pooled
+    window: 22
+    dropout: 0.1
+    weight_decay: 0.0
+  run_ids:
+    0: 9e072f1ef034ea56
+    1: b7f2d8591b39c12e
+    2: eea18edaf04b0ac6
+  val_mse_log_mean: 0.38330524862916243
+  val_mse_log_std: 0.0010999894875265675
+prices_only:
+  hp: prices_only
+  value: '132'
+  model:
+    arch: gru
+    hidden: 32
+    info: prices
+    loss: mse_log
+    scheme: pooled
+    window: 132
+    dropout: 0.1
+    weight_decay: 0.0
+  run_ids:
+    0: d15b25828b4cbfe4
+    1: 1d255adb3f232746
+    2: f29e77a612c9abe5
+  val_mse_log_mean: 0.460231477345578
+  val_mse_log_std: 0.00020886415912046665
+same_info:
+  hp: info
+  value: prices_iv1m
+  model:
+    arch: gru
+    hidden: 32
+    info: prices_iv1m
+    loss: mse_log
+    scheme: pooled
+    window: 22
+    dropout: 0.1
+    weight_decay: 0.0
+  run_ids:
+    0: dd937e0874ab321f
+    1: 1fd1f79b2449d282
+    2: d62b521581764b92
+  val_mse_log_mean: 0.3802210063611391
+  val_mse_log_std: 0.000858534781325189
+decisions:
+  sweep:
+  - hp: reference
+    value: reference
+    ok: 3
+    failed: 0
+    mean: 0.38330524862916243
+    std: 0.0010999894875265675
+  - hp: arch
+    value: mlp
+    ok: 3
+    failed: 0
+    mean: 0.39008215273010566
+    std: 0.0005640583255817102
+  - hp: arch
+    value: cnn
+    ok: 3
+    failed: 0
+    mean: 0.40387715408472175
+    std: 0.004306128324252072
+  - hp: arch
+    value: lstm
+    ok: 3
+    failed: 0
+    mean: 0.38946194852841653
+    std: 0.003158365236424324
+  - hp: arch
+    value: transformer
+    ok: 3
+    failed: 0
+    mean: 0.3919429798024869
+    std: 0.002848123378307608
+  - hp: info
+    value: prices
+    ok: 3
+    failed: 0
+    mean: 0.4605696530140222
+    std: 0.000438698549669519
+  - hp: info
+    value: prices_iv1m
+    ok: 3
+    failed: 0
+    mean: 0.3802210063611391
+    std: 0.000858534781325189
+  - hp: loss
+    value: mse_var
+    ok: 3
+    failed: 0
+    mean: 0.39310219366526805
+    std: 0.004196381210808276
+  - hp: loss
+    value: qlike
+    ok: 3
+    failed: 0
+    mean: 0.3883285534796613
+    std: 0.0006768315229635317
+  - hp: scheme
+    value: per_asset
+    ok: 3
+    failed: 0
+    mean: 0.3891756418576319
+    std: 0.0010110060588078206
+  - hp: window
+    value: '5'
+    ok: 3
+    failed: 0
+    mean: 0.383796587762917
+    std: 0.0005563262868195451
+  - hp: window
+    value: '66'
+    ok: 3
+    failed: 0
+    mean: 0.3835662938067021
+    std: 0.0012451086336773528
+  - hp: window
+    value: '132'
+    ok: 3
+    failed: 0
+    mean: 0.38343438104264
+    std: 0.0011256798499120748
+  - hp: regularization
+    value: none
+    ok: 3
+    failed: 0
+    mean: 0.38414549956767896
+    std: 0.002287811373616865
+  - hp: regularization
+    value: dropout_0.3
+    ok: 3
+    failed: 0
+    mean: 0.38244526464834544
+    std: 0.00039222415430936335
+  - hp: regularization
+    value: wd_1e-4
+    ok: 3
+    failed: 0
+    mean: 0.3835290512171943
+    std: 0.0018432440454064605
+  - hp: regularization
+    value: wd_1e-3
+    ok: 3
+    failed: 0
+    mean: 0.3818471203168039
+    std: 0.000561175528321665
+  winners:
+  - hp: info
+    value: prices_iv1m
+    ok: 3
+    failed: 0
+    mean: 0.3802210063611391
+    std: 0.000858534781325189
+  - hp: regularization
+    value: wd_1e-3
+    ok: 3
+    failed: 0
+    mean: 0.3818471203168039
+    std: 0.000561175528321665
+  combination:
+  - hp: combination
+    value: info=prices_iv1m+regularization=wd_1e-3
+    ok: 3
+    failed: 0
+    mean: 0.379900304247768
+    std: 0.0008491940005148704
+  prices_only:
+  - hp: prices_only
+    value: '5'
+    ok: 3
+    failed: 0
+    mean: 0.4902250780802453
+    std: 0.0015398633521353786
+  - hp: prices_only
+    value: '22'
+    ok: 3
+    failed: 0
+    mean: 0.4605696530140222
+    std: 0.000438698549669519
+  - hp: prices_only
+    value: '66'
+    ok: 3
+    failed: 0
+    mean: 0.4648322699461223
+    std: 0.0014530269976669099
+  - hp: prices_only
+    value: '132'
+    ok: 3
+    failed: 0
+    mean: 0.460231477345578
+    std: 0.00020886415912046665
+  same_info:
+  - hp: info
+    value: prices_iv1m
+    ok: 3
+    failed: 0
+    mean: 0.3802210063611391
+    std: 0.000858534781325189
+fingerprints:
+  code_hash: fdb6e9635220b964
+  data_hash: 8bbf53214c93ee1f
+  git_commit: f1b739001ad4
