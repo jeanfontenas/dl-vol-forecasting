@@ -12,19 +12,32 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from scipy import stats
+
+from volforecast import evaluation
 from volforecast.baselines import fit_baselines
-from volforecast.config import load_base_config
+from volforecast.config import RunSpec, load_base_config
 from volforecast.dataset import PanelDataset
 from volforecast.evaluation import (
+    ConsistencyError,
     baseline_split_forecasts,
+    check_against_runs,
     ensemble_forecast,
     evaluate,
     evaluated_networks,
     regime_mask,
     seed_mse,
+    seed_mse_log,
+    spearman_rho,
+    spearman_summary,
+    split_target,
+    strategy_monthly,
+    sweep_ranking,
+    sweep_seed_mse,
     write_tables,
 )
 from volforecast.metrics import Forecast, make_forecast, residual_variance
+from volforecast.strategy import sharpe
 
 # ------------------------------------------------------------ ensembles (decision F1)
 
@@ -127,3 +140,98 @@ def test_write_tables_keeps_named_indexes_only(evaluated: tuple, tmp_path: Path)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["dm.csv", "metrics.csv", "regimes.csv", "years.csv"]
     assert pd.read_csv(tmp_path / "metrics.csv").columns[0] == "model"
     assert pd.read_csv(tmp_path / "dm.csv").columns[0] == "model"  # no unnamed index column
+
+
+# ------------------------------------------------------------ strategy month by month (phase 5)
+
+
+def test_strategy_monthly_gives_the_numbers_of_the_summary(evaluated: tuple,
+                                                           synthetic_dataset: PanelDataset) -> None:
+    forecasts, tables, _ = evaluated
+    monthly = strategy_monthly(synthetic_dataset, "val", forecasts, load_base_config())
+    assert list(monthly.columns) == ["har_rv", "har_iv", "always_short"]  # raw IV excluded (B5)
+    assert monthly.index.name == "month" and monthly.index[0] == "2016-01"
+    metrics = tables["metrics"]
+    for name in monthly.columns:
+        assert sharpe(monthly[name]) == pytest.approx(metrics.loc[name, "strat_sharpe"])
+        assert monthly[name].mean() == pytest.approx(metrics.loc[name, "strat_pnl_mean"])
+        assert len(monthly[name]) == metrics.loc[name, "strat_months"]
+
+
+# ------------------------------------------------------------ Spearman (decision D4)
+
+
+def _ranking(val: list[float], test: list[float]) -> pd.DataFrame:
+    """A toy sweep_ranking: configuration i at (val[i], test[i]), the first one info=prices."""
+    keys = [("info", "prices")] + [("arch", f"a{i}") for i in range(1, len(val))]
+    index = pd.MultiIndex.from_tuples(keys, names=["hp", "value"])
+    return pd.DataFrame({"val_mean": val, "test_mean": test}, index=index)
+
+
+def test_spearman_rho_is_the_correlation_of_the_ranks() -> None:
+    val = [0.46, 0.38, 0.39, 0.40, 0.41]
+    assert spearman_rho(_ranking(val, [v + 0.1 for v in val])) == pytest.approx(1.0)
+    assert spearman_rho(_ranking(val, [-v for v in val])) == pytest.approx(-1.0)
+    rng = np.random.default_rng(4)
+    val, test = rng.normal(size=17), rng.normal(size=17)
+    assert spearman_rho(_ranking(list(val), list(test))) == pytest.approx(stats.spearmanr(val, test).statistic)
+
+
+def test_spearman_without_info_prices_ranks_the_16_others_again() -> None:
+    rng = np.random.default_rng(5)
+    val, test = np.r_[0.46, rng.normal(0.38, 0.003, 16)], np.r_[0.50, rng.normal(0.40, 0.003, 16)]
+    summary = spearman_summary(_ranking(list(val), list(test)))
+    assert list(summary.index) == ["all", "without info=prices"]
+    assert list(summary["configurations"]) == [17, 16]
+    assert summary.loc["all", "rho"] == pytest.approx(stats.spearmanr(val, test).statistic)
+    assert summary.loc["without info=prices", "rho"] == pytest.approx(stats.spearmanr(val[1:], test[1:]).statistic)
+
+
+def test_sweep_ranking_gives_mean_std_and_ranks() -> None:
+    per_seed = pd.DataFrame({"hp": ["a"] * 3 + ["b"] * 3, "value": ["x"] * 3 + ["y"] * 3,
+                             "seed": [0, 1, 2] * 2, "val_mse_log": [0.40, 0.41, 0.42, 0.38, 0.38, 0.38],
+                             "test_mse_log": [0.50, 0.50, 0.50, 0.52, 0.53, 0.54]})
+    table = sweep_ranking(per_seed)
+    assert list(table.index) == [("a", "x"), ("b", "y")]  # the order of the sweep, not sorted
+    assert table.loc[("a", "x"), "val_mean"] == pytest.approx(0.41)
+    assert table.loc[("a", "x"), "val_std"] == pytest.approx(0.01)  # ddof = 1
+    assert list(table["val_rank"]) == [2, 1] and list(table["test_rank"]) == [1, 2]
+    assert list(table["seeds"]) == [3, 3]
+
+
+def test_seed_mse_log_is_the_per_seed_number_of_seed_mse() -> None:
+    rng = np.random.default_rng(6)
+    y_val, y = rng.normal(size=60), rng.normal(size=40)
+    val, preds = y_val + rng.normal(size=(3, 60)), y + rng.normal(size=(3, 40))
+    each = [seed_mse_log(y, p, "qlike", residual_variance(y_val, v)) for v, p in zip(val, preds)]
+    assert np.mean(each) == pytest.approx(seed_mse("net", "qlike", y_val, y, val, preds)["mse_log_mean"])
+
+
+def test_sweep_seed_mse_reads_every_seed_on_validation_and_test(synthetic_dataset: PanelDataset,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    ds, cfg = synthetic_dataset, load_base_config()
+    shifts = {"a": 0.1, "b": 0.2, "c": 0.3, "d": 0.4}
+
+    def fake_predictions(ds_: PanelDataset, models: Path, run_ids: dict, split: str) -> np.ndarray:
+        """y shifted by a constant per run: the MSE in log of a run is its shift squared."""
+        return np.stack([split_target(ds_, split) + shifts[r] for r in run_ids.values()])
+
+    monkeypatch.setattr(evaluation, "seed_predictions", fake_predictions)  # no saved weights needed
+    specs = [RunSpec("loss", "mse_log", cfg), RunSpec("loss", "qlike", {**cfg, "model": {**cfg["model"], "loss": "qlike"}})]
+    groups = {("loss", "mse_log"): {0: "a", 1: "b"}, ("loss", "qlike"): {0: "c", 1: "d"}}
+    table = sweep_seed_mse(ds, Path("unused"), specs, groups)
+    assert list(table["run_id"]) == ["a", "b", "c", "d"]
+    expected = [shifts[r] ** 2 for r in table["run_id"]]  # qlike: a constant shift has no variance
+    np.testing.assert_allclose(table["val_mse_log"], expected)
+    np.testing.assert_allclose(table["test_mse_log"], expected)
+
+
+def test_check_against_runs_stops_on_any_difference() -> None:
+    runs = pd.DataFrame({"run_id": ["a", "b"], "val_mse_log": [0.381, 0.382]})
+    per_seed = pd.DataFrame({"run_id": ["b", "a"], "val_mse_log": [0.382, 0.381]})
+    check_against_runs(per_seed, runs)  # same numbers, in another order
+    for wrong in ([0.382 + 1e-6, 0.381], [np.nan, 0.381]):
+        with pytest.raises(ConsistencyError):
+            check_against_runs(per_seed.assign(val_mse_log=wrong), runs)
+    with pytest.raises(ConsistencyError, match="not in runs.csv"):
+        check_against_runs(pd.DataFrame({"run_id": ["z"], "val_mse_log": [0.4]}), runs)

@@ -8,6 +8,10 @@ out of code_hash (decision E5). Every table holds aggregates only.
   of their forecasts; a line per network also gives the MSE of each seed.
 - Regimes (decision C5): per asset, the 10 % of days with the highest y (main
   table) or the highest IV of the day, liv1 (complement, known at t).
+- Strategy month by month (phase 5): the portfolio P&L of each month, an
+  average over the assets, for the cumulative P&L figure.
+- Spearman (decision D4): the 17 configurations of the sweep ranked by the mean
+  of their per-seed MSE in log, on validation and on test, from saved weights.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ import numpy as np
 import pandas as pd
 
 from volforecast.baselines import REFERENCE, baseline_forecasts, validation_sigma2
-from volforecast.config import Config
+from volforecast.config import Config, RunSpec
 from volforecast.dataset import PanelDataset
 from volforecast.metrics import (
     SCALE_OF_LOSS,
@@ -32,7 +36,8 @@ from volforecast.metrics import (
     residual_variance,
     se_log,
 )
-from volforecast.strategy import strategy_positions, strategy_summary
+from volforecast.selection import Groups, Key
+from volforecast.strategy import monthly_pnl, strategy_positions, strategy_summary
 from volforecast.train import predict_saved
 
 NO_STRATEGY = ("raw_iv",)  # decision B5: its yhat_mean is liv1, the signal is never true
@@ -41,6 +46,15 @@ REGIME_COLUMNS = ("y", "liv1")  # sorted on the outcome (main), on the IV of the
 # Networks of final_config.yaml, under their name in the tables (section 7, step 9, decision B7)
 NETWORKS = {"gru_reference": "reference", "final": "final", "prices_only": "prices_only",
             "same_info": "same_info"}
+ALWAYS_SHORT = "always_short"  # the reference strategy of metric 6
+# Decision D4: rho is also given without info=prices (probably last everywhere, it alone
+# would lift the rho expected of 16 configurations ranked at random from 0 to about 0.17)
+SPEARMAN_EXCLUDED: tuple[Key, ...] = (("info", "prices"),)
+RECOMPUTE_TOLERANCE = 1e-9  # recomputed validation MSE vs runs.csv (same code, same weights)
+
+
+class ConsistencyError(RuntimeError):
+    """A number recomputed from the saved weights differs from the logged one: a bug, stop."""
 
 
 # ------------------------------------------------------------ forecasts
@@ -155,6 +169,21 @@ def summary_table(ds: PanelDataset, split: str, forecasts: dict[str, Forecast],
     return table, always
 
 
+def strategy_monthly(ds: PanelDataset, split: str, forecasts: dict[str, Forecast],
+                     cfg: Config) -> pd.DataFrame:
+    """Portfolio P&L of each month (rows, e.g. "2020-01") for each strategy (columns): the
+    models of strategy_table, then "always short". The same positions and the same monthly
+    mean over the assets as strategy_summary: an aggregate, for the cumulative P&L figure."""
+    s, rows = cfg["strategy"], ds.splits[split]
+    signals: dict[str, np.ndarray | None] = {name: f.mean for name, f in forecasts.items()
+                                             if name not in NO_STRATEGY}
+    signals[ALWAYS_SHORT] = None  # None: short every month
+    table = pd.DataFrame({name: monthly_pnl(strategy_positions(ds.meta, rows, mean, s["holding_days"]))
+                          for name, mean in signals.items()})
+    table.index = table.index.astype(str)  # a Period("2020-01") becomes the text "2020-01"
+    return table.rename_axis("month")
+
+
 # ------------------------------------------------------------ regimes and years (step 10)
 
 
@@ -195,6 +224,71 @@ def year_table(ds: PanelDataset, split: str, forecasts: dict[str, Forecast], cfg
     years = ds.meta["date"].dt.year.to_numpy()[ds.splits[split]]
     masks = {str(year): years == year for year in np.unique(years)}
     return subset_table(split_target(ds, split), forecasts, masks, cfg["horizon"])
+
+
+# ------------------------------------------------------------ Spearman, validation vs test (step 10, D4)
+
+
+def seed_mse_log(y: np.ndarray, yhat: np.ndarray, loss: str, sigma2: float) -> float:
+    """MSE in log of one seed alone, on the median scale (section 8): sigma2 is that seed's
+    residual variance on the validation split, as in runs.csv and seed_mse."""
+    return float(np.mean(se_log(y, make_forecast("seed", yhat, SCALE_OF_LOSS[loss], sigma2).med)))
+
+
+def sweep_seed_mse(ds: PanelDataset, models: Path, specs: list[RunSpec], groups: Groups) -> pd.DataFrame:
+    """Decision D4: per configuration and per seed, the MSE in log of the seed alone on the
+    validation and the test splits, from its saved weights (no retraining)."""
+    y_val, y_test = split_target(ds, "val"), split_target(ds, "test")
+    rows = []
+    for spec in specs:
+        run_ids, loss = groups[(spec.hp, spec.value)], spec.config["model"]["loss"]
+        val = seed_predictions(ds, models, run_ids, "val")
+        test = seed_predictions(ds, models, run_ids, "test")
+        for (seed, run_id), v, t in zip(run_ids.items(), val, test):
+            sigma2 = residual_variance(y_val, v)
+            rows.append({"hp": spec.hp, "value": spec.value, "seed": seed, "run_id": run_id,
+                         "val_mse_log": seed_mse_log(y_val, v, loss, sigma2),
+                         "test_mse_log": seed_mse_log(y_test, t, loss, sigma2)})
+    return pd.DataFrame(rows)
+
+
+def check_against_runs(per_seed: pd.DataFrame, runs: pd.DataFrame,
+                       tolerance: float = RECOMPUTE_TOLERANCE) -> None:
+    """The validation MSE recomputed from the saved weights must be val_mse_log of runs.csv:
+    the weights are those of the runs. Raises ConsistencyError otherwise."""
+    logged = runs.set_index("run_id")["val_mse_log"].astype(float)
+    unknown = sorted(set(per_seed["run_id"]) - set(logged.index))
+    if unknown:
+        raise ConsistencyError(f"run_ids not in runs.csv: {unknown}")
+    gap = (per_seed["val_mse_log"] - logged.loc[per_seed["run_id"]].to_numpy()).abs()
+    if not (gap <= tolerance).all():  # "not <=" also catches a NaN
+        raise ConsistencyError(f"recomputed validation MSE differs from runs.csv (max gap {gap.max():.2e})")
+
+
+def sweep_ranking(per_seed: pd.DataFrame) -> pd.DataFrame:
+    """Decision D4: per configuration (index hp, value), mean and std (ddof=1) over the seeds
+    of the MSE in log on validation and on test, and the rank on each (1 = lowest MSE)."""
+    table = per_seed.groupby(["hp", "value"], sort=False).agg(
+        seeds=("seed", "count"), val_mean=("val_mse_log", "mean"), val_std=("val_mse_log", "std"),
+        test_mean=("test_mse_log", "mean"), test_std=("test_mse_log", "std"))
+    table["val_rank"] = table["val_mean"].rank()  # ties (unlikely) share their mean rank
+    table["test_rank"] = table["test_mean"].rank()
+    return table
+
+
+def spearman_rho(ranking: pd.DataFrame) -> float:
+    """Spearman's rho: the Pearson correlation of the validation ranks and the test ranks,
+    ranked again within `ranking` (so that a subset is ranked on its own)."""
+    return float(ranking["val_mean"].rank().corr(ranking["test_mean"].rank()))
+
+
+def spearman_summary(ranking: pd.DataFrame, excluded: tuple[Key, ...] = SPEARMAN_EXCLUDED) -> pd.DataFrame:
+    """Decision D4: rho on every configuration of the sweep, and without info=prices."""
+    kept = ranking[[key not in set(excluded) for key in ranking.index]]
+    without = "without " + ", ".join(f"{hp}={value}" for hp, value in excluded)
+    rows = [{"subset": name, "configurations": len(table), "rho": spearman_rho(table)}
+            for name, table in (("all", ranking), (without, kept))]
+    return pd.DataFrame(rows).set_index("subset")
 
 
 # ------------------------------------------------------------ everything at once
@@ -253,3 +347,11 @@ def print_evaluation(split: str, tables: dict[str, pd.DataFrame], overlap: dict[
     print(f"\nPositions vs next position (decision B6): overlap {overlap['share_overlap']:.1%}, "
           f"exact {overlap['share_exact']:.1%}, gap {overlap['share_gap']:.1%}; "
           f"max overlap {overlap['max_overlap_days']} days, max gap {overlap['max_gap_days']} days")
+
+
+def print_spearman(split: str, ranking: pd.DataFrame, summary: pd.DataFrame) -> None:
+    """Decision D4: the configurations by validation rank, then rho (aggregates only)."""
+    print(f"\nSweep configurations, mean MSE in log of the seeds, validation vs {split} (decision D4)")
+    print(ranking.sort_values("val_rank").to_string(float_format=_fmt))
+    for subset, row in summary.iterrows():
+        print(f"Spearman rho, {subset} ({int(row['configurations'])} configurations): {row['rho']:.3f}")
