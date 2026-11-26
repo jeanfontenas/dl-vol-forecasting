@@ -1,4 +1,5 @@
-# Written by scripts/03_run_sweep.py --stage prices_only (CLAUDE.md section 7, steps 5 to 7, B7).
+# Written by scripts/03_run_sweep.py --stage prices_only: the final configuration and the networks
+# evaluated on the test split, with the decision trail.
 # Validation only: no test metric before the FREEZE commit.
 final:
   hp: info

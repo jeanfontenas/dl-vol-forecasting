@@ -1,4 +1,4 @@
-"""Seeds, hashes and git information (CLAUDE.md sections 6 and 9, decisions D1 and E4).
+"""Seeds, hashes and git information.
 
 A hash turns any content into a short fixed-length fingerprint: the same
 content always gives the same hash, and a tiny change gives a different one.
@@ -22,7 +22,7 @@ from volforecast.config import REPO_ROOT
 PACKAGE_DIR = Path(__file__).resolve().parent
 HASH_LENGTH = 16  # hexadecimal characters kept: 64 bits, collisions are not a concern here
 
-# Modules that cannot change a run (decisions D1 and E5), by path inside the package:
+# Modules that cannot change a run, hence left out of code_hash, by path inside the package:
 # - baselines, strategy, and the post-training modules evaluation, figures and
 #   selection never train (selection reads runs.csv and decides);
 # - data and synthetic act only through the panel, hence through data_hash.
@@ -33,7 +33,7 @@ CODE_HASH_EXCLUDED = (
     "baselines.py", "data.py", "evaluation.py", "figures.py", "selection.py",
     "strategy.py", "synthetic.py",
 )
-WATCHED_DIRS = ("src", "configs", "scripts")  # decision E4: changes here make a run "dirty"
+WATCHED_DIRS = ("src", "configs", "scripts")  # changes here make a run "dirty"
 
 
 # ------------------------------------------------------------ seeds
@@ -66,7 +66,7 @@ def _column_bytes(column: pd.Series) -> bytes:
 
 
 def data_hash(panel: pd.DataFrame) -> str:
-    """Hash of the panel's values (decision D1).
+    """Hash of the panel's values (part of every run_id).
 
     Not the bytes of the parquet file, and not the internal storage of the
     dates (nanoseconds or microseconds in pandas 3): only what they mean.
@@ -103,7 +103,7 @@ def _git(args: list[str], root: Path) -> str:
 
 
 def git_dirty(root: Path = REPO_ROOT) -> bool:
-    """True if src/, configs/ or scripts/ hold uncommitted changes (decision E4)."""
+    """True if src/, configs/ or scripts/ hold uncommitted changes."""
     return bool(_git(["status", "--porcelain", "--", *WATCHED_DIRS], root))
 
 

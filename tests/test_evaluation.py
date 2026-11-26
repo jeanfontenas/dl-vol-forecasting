@@ -85,7 +85,7 @@ def test_a_network_with_the_runs_of_another_is_shown_once() -> None:
 
     final_config = {"reference": record({0: "a"}), "final": record({0: "b"}),
                     "prices_only": record({0: "c"}), "same_info": record({0: "b"})}
-    assert list(evaluated_networks(final_config)) == ["gru_reference", "final", "prices_only"]  # B7
+    assert list(evaluated_networks(final_config)) == ["gru_reference", "final", "prices_only"]
     final_config["same_info"] = record({0: "d"})
     assert list(evaluated_networks(final_config)) == ["gru_reference", "final", "prices_only", "same_info"]
 

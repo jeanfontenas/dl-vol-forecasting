@@ -1,8 +1,8 @@
-"""Training loop, early stopping, run_id, runs.csv (CLAUDE.md section 6).
+"""Training loop, early stopping, run_id, runs.csv.
 
 One run = one configuration trained with one seed: one network ("pooled")
-or one network per asset ("per_asset", decision E2). A run is identified by
-its run_id (decision D1) and leaves three traces: one line of runs.csv,
+or one network per asset ("per_asset", all in a single run). A run is identified by
+its run_id (a hash of all that can change it) and leaves three traces: one line of runs.csv,
 its weights in models/<run_id>.pt and its learning curves in results/curves/.
 Only the train and validation splits are read here: no test metric before
 the FREEZE commit.
@@ -41,7 +41,7 @@ from volforecast.utils import set_seed, stable_hash
 FIT_SPLITS = ("train", "val")
 PREDICT_BATCH = 8192
 RUNS_FILE = "runs.csv"
-RUN_ID_SECTIONS = ("model", "train", "dates", "horizon")  # decision D1
+RUN_ID_SECTIONS = ("model", "train", "dates", "horizon")  # the config sections that change a run
 MODEL_COLUMNS = ["arch", "info", "loss", "scheme", "window", "dropout", "weight_decay"]
 RUNS_COLUMNS = [
     "run_id", "hp", "value", "seed", *MODEL_COLUMNS, "n_params", "best_epoch", "epochs_run",
@@ -143,7 +143,7 @@ def evaluate_loss(model: nn.Module, ds: PanelDataset, rows: np.ndarray,
 
 def fit(model: nn.Module, ds: PanelDataset, cfg: Config, seed: int,
         rows: dict[str, np.ndarray], name: str = "pooled") -> FitResult:
-    """Adam, gradient clipping, early stopping on the validation loss (section 6).
+    """Adam, gradient clipping, early stopping on the validation loss.
 
     `rows` holds the train and validation row numbers of this network. The
     model ends with the weights of its best epoch. Raises DivergenceError on
@@ -183,7 +183,7 @@ def network_groups(ds: PanelDataset, scheme: str) -> dict[str, dict[str, np.ndar
     """Positions, inside each split, of the examples each network learns from.
 
     pooled: one network on every example; per_asset: one network per asset
-    of the train split (decision E2).
+    of the train split, all trained in the same run.
     """
     if scheme == "pooled":
         return {"pooled": {s: np.arange(len(ds.splits[s])) for s in FIT_SPLITS}}
@@ -212,7 +212,7 @@ def train_model(ds: PanelDataset, cfg: Config, seed: int) -> TrainedRun:
 
 def score_run(ds: PanelDataset, model_cfg: Config, preds: dict[str, np.ndarray],
               horizon: int) -> dict[str, float]:
-    """Train and validation columns of runs.csv, each on the scale its metric needs (section 8)."""
+    """Train and validation columns of runs.csv, each on the scale its metric needs (median or mean)."""
     y = {s: ds.meta["y"].to_numpy()[ds.splits[s]] for s in FIT_SPLITS}
     sigma2 = residual_variance(y["val"], preds["val"])
     scale = SCALE_OF_LOSS[model_cfg["loss"]]
@@ -227,7 +227,7 @@ def score_run(ds: PanelDataset, model_cfg: Config, preds: dict[str, np.ndarray],
 
 
 def make_run_id(cfg: Config, seed: int, data_hash: str, code_hash: str, w_max: int) -> str:
-    """Hash of everything that can change a run, and only of that (decision D1)."""
+    """Hash of everything that can change a run, and only of that."""
     sections = {name: cfg[name] for name in RUN_ID_SECTIONS}
     sections["train"] = {k: v for k, v in cfg["train"].items() if k != "seeds"}
     return stable_hash({"config": sections, "seed": seed, "data": data_hash, "code": code_hash,
@@ -297,7 +297,7 @@ def _known_columns(ctx: RunContext, spec: RunSpec, seed: int, run_id: str) -> di
 
 
 def _epochs(run: TrainedRun) -> dict[str, float]:
-    """best_epoch and epochs_run: the median over the networks of the run (decision E2)."""
+    """best_epoch and epochs_run: the median over the networks of the run (several in per_asset)."""
     return {"best_epoch": float(np.median(run.best_epochs)),
             "epochs_run": float(np.median([len(c) for c in run.curves.values()]))}
 
@@ -306,7 +306,7 @@ def run_one(ctx: RunContext, spec: RunSpec, seed: int) -> tuple[str, dict[str, A
     """Train, score and log one (configuration, seed).
 
     Returns its run_id and its runs.csv line, or None if the run_id is
-    already in runs.csv, ok or failed: resuming skips it (decision E1).
+    already in runs.csv, ok or failed: resuming skips it (training is deterministic on the CPU).
     """
     cfg = spec.config
     run_id = make_run_id(cfg, seed, ctx.data_hash, ctx.code_hash, ctx.ds.w_max)

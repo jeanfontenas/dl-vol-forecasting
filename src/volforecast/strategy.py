@@ -1,11 +1,11 @@
-"""Variance risk premium strategy and its Sharpe ratio (CLAUDE.md section 8, metric 6).
+"""Variance risk premium strategy and its Sharpe ratio (metric 6).
 
 On the first trading day of each month, for each asset, sell variance if the
 21-day implied variance IV2 = exp(liv1) exceeds the forecast of E[RV]
 (mean scale: exp(yhat_mean)); otherwise stay flat. The position is held 21
 trading days; its P&L per unit of premium is (IV2 - RV) / IV2 = 1 - exp(y - liv1).
 
-Raw IV is excluded (decision B5): its yhat_mean is liv1, so it never sells.
+Raw IV is excluded: its yhat_mean is liv1, so it never sells (its Sharpe ratio would be 0/0).
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def strategy_positions(meta: pd.DataFrame, rows: np.ndarray, yhat_mean: np.ndarr
     `yhat_mean` is aligned with `rows`; None gives the "always short" reference.
     Columns: ticker, date, month, short, pnl, slack_days. slack_days = trading
     days of the month - holding_days: < 0 means the position overlaps the next
-    one, > 0 leaves a gap (decision B6).
+    one, > 0 leaves a gap (a calendar month is not exactly 21 trading days).
     """
     rows = np.asarray(rows)
     is_position = first_trading_days(meta)[rows]
@@ -92,7 +92,7 @@ def strategy_summary(positions: pd.DataFrame, periods_per_year: int = 12) -> dic
 
 
 def overlap_summary(positions: pd.DataFrame) -> dict[str, float]:
-    """Decision B6: how often a position overlaps the next one, or leaves a gap."""
+    """How often a position overlaps the next one, or leaves a gap."""
     slack = positions["slack_days"]
     return {
         "positions": len(slack),

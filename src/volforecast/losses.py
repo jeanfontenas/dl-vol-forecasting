@@ -1,4 +1,4 @@
-"""Training losses on the ln RV scale (CLAUDE.md section 6, decision C3).
+"""Training losses on the ln RV scale: mse_log, mse_var and qlike.
 
 Every loss takes the forecast y_hat = mu_a + sigma_a * z_hat and the target y,
 both on the ln RV scale, and returns the mean over the examples.
@@ -26,7 +26,7 @@ LossFn = Callable[[torch.Tensor, torch.Tensor], torch.Tensor]
 
 @dataclass(frozen=True)
 class LossConstants:
-    """Constants of mse_var, common to all assets (decision C3)."""
+    """Constants of mse_var, common to all assets (a scale per asset would reweight them)."""
 
     s: float      # std of RV = e^y on the train split (after stride)
     y_max: float  # cap on y_hat: max of y on the train split + 1

@@ -1,4 +1,4 @@
-# Reference configuration (CLAUDE.md sections 2, 4, 6, 7, 9).
+# Reference configuration: paths, universe, dates, reference model, training, metrics and strategy.
 # Paths are relative to the repository root.
 # YAML pitfall: write 1.0e-3, not 1e-3 (PyYAML reads 1e-3 as a string).
 
@@ -43,13 +43,13 @@ train:
   seeds: [0, 1, 2]
   train_stride: 1
 
-evaluation:               # CLAUDE.md section 8, metric 5 (Diebold-Mariano against HAR-IV)
+evaluation:               # metric 5: Diebold-Mariano test against HAR-IV
   dm_lags: 42             # Newey-West lags of the main test
   dm_lags_robustness: [21, 63]
   dm_min_obs: 100         # per-asset test only with at least 100 observations
   alpha: 0.05             # level of the Holm correction across assets
 
-strategy:                 # CLAUDE.md section 8, metric 6: frozen by the FREEZE commit
+strategy:                 # metric 6: variance premium strategy, frozen by the FREEZE commit
   position_day: first_trading_day_of_month
   holding_days: 21        # must equal horizon: the P&L uses the target y
   periods_per_year: 12    # Sharpe = mean / std of monthly P&L x sqrt(12)

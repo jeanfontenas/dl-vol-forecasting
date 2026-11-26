@@ -1,6 +1,6 @@
 """Common sample, chronological split with purge, per-asset normalisation, windows, mini-batches.
 
-CLAUDE.md section 4. The panel must be sorted by ticker then date, one row per
+The panel must be sorted by ticker then date, one row per
 (asset, trading day). A "row number" is a position in that panel, and the
 window of length L for row t is made of rows t-L+1..t.
 """
@@ -124,7 +124,7 @@ def _check_sorted(panel: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_dataset(panel: pd.DataFrame, cfg: Config, w_max: int) -> PanelDataset:
-    """Common sample, splits, stride and normalisation, computed once (section 4)."""
+    """Common sample, splits, stride and normalisation, computed once and shared by every model."""
     panel = _check_sorted(panel)
     valid = common_sample_mask(panel, w_max)
     masks = split_masks(panel, valid, cfg["dates"])
@@ -165,7 +165,7 @@ def make_windows(ds: PanelDataset, rows: np.ndarray | torch.Tensor, window: int,
     """Inputs of shape (B, L, F): rows t-L+1..t of the same asset, oldest first.
 
     rows[:, None] + offsets is a (B, L) table of row numbers; indexing x_all
-    with it gathers all windows at once (technique of the old notebook).
+    with it gathers all windows at once (advanced indexing, no Python loop).
     """
     if window > ds.w_max:
         raise ValueError(f"window {window} > W_MAX {ds.w_max}: it could cross two assets")

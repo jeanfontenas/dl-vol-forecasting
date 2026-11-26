@@ -1,4 +1,4 @@
-"""Features, target and HAR regressors (CLAUDE.md section 3).
+"""Features, target and HAR regressors.
 
 Every computation runs asset by asset, on rows sorted by date: a value of
 one asset never depends on another asset's rows.

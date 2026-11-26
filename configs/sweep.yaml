@@ -1,4 +1,4 @@
-# One-at-a-time sweep around the reference configuration (CLAUDE.md section 7).
+# One-at-a-time sweep: each hyperparameter moves alone around the reference configuration.
 # Each hyperparameter lists named values; each value gives the model
 # parameters it overrides in configs/base.yaml. The reference value appears
 # in every list but is trained only once: 17 distinct configurations.

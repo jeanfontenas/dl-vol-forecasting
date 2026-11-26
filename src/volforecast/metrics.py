@@ -1,4 +1,7 @@
-"""Metrics 1 to 5 of CLAUDE.md section 8 (metric 6, the strategy, is in strategy.py).
+"""Evaluation metrics 1 to 5 (metric 6, the strategy's Sharpe ratio, is in strategy.py).
+
+1 MSE in log, 2 QLIKE, 3 MAE on the annualised vol, 4 out-of-sample R2 against
+HAR-IV, 5 Diebold-Mariano test against HAR-IV.
 
 Every forecast is on the ln RV scale. Each model gives two forecasts:
 - ``med``:  an estimate of E[ln RV]  (median scale) -> MSE in log, MAE on vol;
@@ -75,7 +78,7 @@ def qlike_terms(y: np.ndarray, yhat_mean: np.ndarray) -> np.ndarray:
 
 
 def loss_terms(loss: str, y: np.ndarray, f: Forecast) -> np.ndarray:
-    """Per-observation loss on the scale the loss requires (section 8)."""
+    """Per-observation loss on the scale the loss requires (median for mse_log, mean for qlike)."""
     if loss == "mse_log":
         return se_log(y, f.med)
     if loss == "qlike":

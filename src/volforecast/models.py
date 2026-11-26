@@ -1,4 +1,4 @@
-"""The 5 networks of CLAUDE.md section 5.2 (decision B3 for the dropout).
+"""The 5 networks (mlp, cnn, lstm, gru, transformer), with one dropout value for all.
 
 Every network maps x of shape (B, L, F) - B examples, L days, F features,
 oldest day first - to z_hat of shape (B,), the forecast of the normalised
@@ -18,7 +18,7 @@ from torch import nn
 from volforecast.config import Config
 from volforecast.features import INFO_SETS
 
-# Widths fixed by the table of section 5.2 (not studied)
+# Widths fixed in advance, the same in every configuration (not studied)
 MLP_SIZES = (64, 32)
 CNN_FILTERS, CNN_KERNEL, CNN_DILATIONS = 16, 3, (1, 2, 4, 8)
 TRANSFORMER_D, TRANSFORMER_HEADS, TRANSFORMER_FF = 32, 2, 64
@@ -64,7 +64,7 @@ class TDNN(nn.Module):
             blocks += [CausalConv(channels, CNN_FILTERS, CNN_KERNEL, dilation), nn.ReLU()]
             channels = CNN_FILTERS
         self.conv = nn.Sequential(*blocks)
-        self.dropout = nn.Dropout(dropout)  # decision B3: before the final linear layer
+        self.dropout = nn.Dropout(dropout)  # dropout before the final linear layer
         self.head = nn.Linear(CNN_FILTERS * window, 1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -111,7 +111,7 @@ class TransformerNet(nn.Module):
         super().__init__()
         self.proj = nn.Linear(n_features, TRANSFORMER_D)
         self.positions = SinusoidalEncoding(TRANSFORMER_D, window)
-        # decision B3: dropout always passed (PyTorch's default is 0.1); no causal
+        # dropout always passed explicitly (PyTorch's default is 0.1); no causal
         # mask is needed, since every day of the window is <= t
         self.encoder = nn.TransformerEncoderLayer(TRANSFORMER_D, TRANSFORMER_HEADS, TRANSFORMER_FF,
                                                   dropout=dropout, batch_first=True)
