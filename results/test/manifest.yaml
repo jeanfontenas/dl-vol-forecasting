@@ -1,0 +1,15 @@
+written_by: scripts/04_final_test.py (CLAUDE.md section 7, steps 9 and 10)
+timestamp: '2026-11-26T10:54:24'
+git_commit: bef9e2d6d85e
+freeze_commit: c5341e0c2ffc
+code_hash: fdb6e9635220b964
+data_hash: 8bbf53214c93ee1f
+torch: 2.15.0+cpu
+threads: 6
+synthetic: false
+force_reason: null
+test_examples: 95275
+test_assets: 56
+test_first_date: '2020-01-02'
+test_last_date: '2026-10-15'
+seconds: 133.5
