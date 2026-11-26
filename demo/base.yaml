@@ -1,0 +1,57 @@
+# Demo configuration: configs/base.yaml with a shortened training, for the synthetic demo
+# (python scripts/run_demo.py). Only three values differ from configs/base.yaml, marked
+# "demo" below; tests/test_demo.py checks it. Same protocol: same 17 configurations x 3
+# seeds (demo/sweep.yaml is a copy of configs/sweep.yaml), same decision rules, same test.
+# YAML pitfall: write 1.0e-3, not 1e-3 (PyYAML reads 1e-3 as a string).
+
+paths:
+  raw_xlsx: data/raw/bbg_raw_20261116.xlsx
+  processed: data/processed
+  results: results
+  models: models
+
+synthetic:
+  root: synthetic_out     # with --synthetic, every output goes under this folder
+  n_assets: 4             # demo (6 in configs/base.yaml): 3 assets kept, 1 excluded by the universe rule
+  seed: 0
+
+universe:
+  iv_start_before: 2010-01-01   # keep an asset if its 4 IV fields are filled before this date
+
+dates:
+  train_end: 2015-12-31   # train: target_end <= train_end
+  val_start: 2016-01-01   # val:   date >= val_start and target_end <= val_end
+  val_end: 2019-12-31
+  test_start: 2020-01-01  # test:  date >= test_start
+
+horizon: 21               # trading days covered by the target y_t
+
+model:
+  arch: gru
+  hidden: 32
+  info: full
+  loss: mse_log
+  scheme: pooled
+  window: 22
+  dropout: 0.1
+  weight_decay: 0.0
+
+train:
+  lr: 1.0e-3
+  batch: 256
+  max_epochs: 2           # demo (100 in configs/base.yaml)
+  patience: 10
+  grad_clip: 1.0
+  seeds: [0, 1, 2]
+  train_stride: 5         # demo (1 in configs/base.yaml): one training example in 5
+
+evaluation:               # metric 5: Diebold-Mariano test against HAR-IV
+  dm_lags: 42             # Newey-West lags of the main test
+  dm_lags_robustness: [21, 63]
+  dm_min_obs: 100         # per-asset test only with at least 100 observations
+  alpha: 0.05             # level of the Holm correction across assets
+
+strategy:                 # metric 6: variance premium strategy
+  position_day: first_trading_day_of_month
+  holding_days: 21        # must equal horizon: the P&L uses the target y
+  periods_per_year: 12    # Sharpe = mean / std of monthly P&L x sqrt(12)

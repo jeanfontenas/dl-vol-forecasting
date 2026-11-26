@@ -1,6 +1,7 @@
 """Raw data -> cleaned panel with features, QC report and universe.
 
-CLAUDE.md sections 2 and 3. Prints aggregates only, never Bloomberg rows.
+Universe, the six cleaning rules, then the features and the target. Prints aggregates
+only, never Bloomberg rows.
 
     python scripts/01_build_dataset.py              # Bloomberg data
     python scripts/01_build_dataset.py --synthetic  # demo: outputs under synthetic_out/
@@ -74,7 +75,7 @@ def print_qc(result: CleanResult, panel: pd.DataFrame) -> None:
 
 
 def print_spike_check(result: CleanResult) -> None:
-    """Aggregates for the known artefacts and the crisis windows (CLAUDE.md section 2)."""
+    """Rule 4 (IV spikes): aggregates for the known artefacts and for the crisis windows."""
     for title, windows in (("Known artefacts", KNOWN_SPIKE_CASES), ("Crisis windows", CRISIS_WINDOWS)):
         print(f"\nRule 4 check - {title}")
         print(spike_diagnostics(result.jumps, windows).to_string())

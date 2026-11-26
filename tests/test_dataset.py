@@ -1,4 +1,4 @@
-"""Common sample, windows, stride and normalisation (CLAUDE.md section 4)."""
+"""Common sample, windows, stride and normalisation."""
 
 from __future__ import annotations
 
@@ -122,7 +122,7 @@ def test_base_config_is_not_modified_by_build(synthetic_panel: pd.DataFrame) -> 
     assert cfg == before
 
 
-# ------------------------------------------------------------ DataLoader (phase 3)
+# ------------------------------------------------------------ DataLoader
 
 
 def _epoch_orders(ds: PanelDataset, rows: np.ndarray, seed: int, epochs: int = 2) -> list[torch.Tensor]:

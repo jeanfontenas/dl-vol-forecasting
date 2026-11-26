@@ -1,4 +1,4 @@
-"""Training loop, run_id and runs.csv (CLAUDE.md section 6, decisions D1, E1, E2).
+"""Training loop, run_id and runs.csv.
 
 `monkeypatch` is a pytest fixture that replaces a function for the duration
 of one test only; here it forces a validation curve or a diverging loss.
@@ -110,7 +110,7 @@ def test_a_diverged_run_is_logged_failed_and_never_retried(small_ds: PanelDatase
     assert (ctx.results / "curves" / f"{run_id}.json").exists()
     runs = read_runs(ctx.results / RUNS_FILE)
     assert runs["status"].tolist() == ["failed"] and runs["val_mse_log"].isna().all()
-    monkeypatch.undo()  # a working loss again: the failed run_id is still skipped (decision E1)
+    monkeypatch.undo()  # a working loss again: the failed run_id is still skipped (same divergence on CPU)
     assert run_one(ctx, _spec(cfg), 0) == (run_id, None)
 
 
@@ -148,7 +148,7 @@ def test_runs_csv_refuses_unknown_columns(tmp_path: Path) -> None:
         read_runs(tmp_path / "old.csv")
 
 
-# ------------------------------------------------------------ run_id (decision D1)
+# ------------------------------------------------------------ run_id
 
 
 def test_run_id_changes_with_what_changes_a_run_and_only_with_it() -> None:
@@ -187,7 +187,7 @@ def test_code_hash_skips_excluded_modules_and_line_endings(tmp_path: Path) -> No
 
 
 def test_code_hash_covers_features_and_sub_folders_but_not_post_training_modules(tmp_path: Path) -> None:
-    """Decision E5: selection, evaluation and figures never train; features does reach the runs."""
+    """selection, evaluation and figures never train; features does reach the runs."""
     (tmp_path / "train.py").write_bytes(b"x = 1\n")
     h = code_hash(tmp_path)
     for name in ("selection.py", "evaluation.py", "figures.py"):
@@ -267,7 +267,7 @@ def test_saved_weights_give_the_same_forecasts(small_ds: PanelDataset, tmp_path:
 
 
 def test_scores_use_the_scale_of_the_training_loss(small_ds: PanelDataset) -> None:
-    """mse_log model: y_hat is the median scale; qlike model: y_hat - sigma2/2 is (section 8)."""
+    """mse_log model: y_hat is the median scale; qlike model: y_hat - sigma2/2 is."""
     y = {s: small_ds.meta["y"].to_numpy()[small_ds.splits[s]] for s in ("train", "val")}
     rng = np.random.default_rng(0)
     preds = {s: y[s] + rng.normal(0.3, 0.5, len(y[s])) for s in y}

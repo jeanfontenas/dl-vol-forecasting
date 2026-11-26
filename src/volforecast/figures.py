@@ -1,22 +1,22 @@
-"""Figures shared by notebook 02 and scripts/05_make_figures.py (CLAUDE.md section 13).
+"""Figures shared by notebook 02 and scripts/05_make_figures.py.
 
 - One figure per hyperparameter of the sweep: validation MSE in log of each value
   (mean +/- std over the seeds), HAR-IV dashed, the same vertical scale for the 6.
-  The scale leaves out info=prices, drawn as an arrow on the top edge with its
-  value written (decision of 26/11/2026).
+  The scale leaves out info=prices (it would crush differences of 0.001), drawn as
+  an arrow on the top edge with its value written.
 - The 2x2 table of question 1 (HAR / network, without / with IV), as a table and
   as a dumbbell chart.
-- Phase 5, from the tables of results/test/: the validation-vs-test scatter of the
-  sweep with Spearman's rho (decision D4), the test R2 against HAR-IV by year and
-  by regime (decision C5), and the cumulative P&L of the strategy (metric 6).
+- From the tables of results/test/: the validation-vs-test scatter of the sweep
+  with Spearman's rho, the test R2 against HAR-IV by year and by regime, and the
+  cumulative P&L of the strategy (metric 6).
 
 Every function returns a matplotlib Figure built without pyplot (no global state,
 nothing to close); the caller shows it or saves it. Aggregates only. Trains
-nothing: left out of code_hash (decision E5).
+nothing: left out of code_hash.
 
 Colours (emphasis form): one accent for the retained values, the primary ink for
 the reference, a grey for the other values; the role is also written under each
-tick, so identity never rests on colour alone. The phase 5 figures give each model
+tick, so identity never rests on colour alone. The test figures give each model
 one colour, the same in every figure (MODEL_COLOURS: the final network in the accent,
 the reference GRU in ink, then the categorical slots 2 to 4 of the dataviz palette,
 validated for colour-blind readers), always with a legend and direct labels.
@@ -44,7 +44,7 @@ GRID = "#e7e7e7"       # hairline grid
 AXIS = "#c2c2c2"       # axis lines, dumbbell segments
 DASH = (0, (4, 3))     # HAR-IV: dashed, a reference level
 
-OFF_SCALE: tuple[Key, ...] = (("info", "prices"),)  # left out of the common scale (section 13)
+OFF_SCALE: tuple[Key, ...] = (("info", "prices"),)  # left out of the common scale
 SCALE_PAD = 0.08  # share of the range added below and above the common scale
 HP_TITLES = {"arch": "Architecture", "info": "Information set", "loss": "Training loss",
              "scheme": "Scheme", "window": "Window (trading days)",
@@ -54,18 +54,18 @@ TWO_BY_TWO = {("HAR", "without IV"): "har_rv", ("HAR", "with IV"): "har_iv",
               ("network", "without IV"): "prices_only", ("network", "with IV"): "final"}
 TWO_BY_TWO_LABELS = {"HAR": "HAR-RV / HAR-IV", "network": "network: prices only / final"}
 
-# Phase 5: one colour and one name per model, the same in every figure
+# One colour and one name per model, the same in every figure
 MODEL_COLOURS = {"final": ACCENT, "gru_reference": INK, "raw_iv": "#f47230", "har_rv": "#00b894",
                  "prices_only": "#f2a600", "same_info": "#ee7fac", "har_iv": SECONDARY, "always_short": OTHER}
 MODEL_LABELS = {"final": "final network", "gru_reference": "reference GRU", "raw_iv": "raw IV",
                 "har_rv": "HAR-RV", "har_iv": "HAR-IV", "prices_only": "prices-only network",
                 "same_info": "same-information network", "always_short": "always short"}
 MODEL_STYLES = {"har_iv": DASH, "always_short": (0, (1, 2))}  # reference levels: dashed or dotted
-# Years and regimes: the models with IV only (same_info only when it is not the final network,
-# decision B7). HAR-RV and the prices-only network (about -20 to -30 % against HAR-IV) would
-# flatten the scale; they stay in the tables (as info=prices, decision of 26/11/2026).
+# Years and regimes: the models with IV only (same_info only when it is not the final
+# network). HAR-RV and the prices-only network (about -20 to -30 % against HAR-IV) would
+# flatten the scale; they stay in the tables (as info=prices in the sweep figures).
 WITH_IV = ("raw_iv", "gru_reference", "final", "same_info")
-REGIME_PANELS = {"y": "sorted on y, the realized outcome (C5)", "liv1": "sorted on liv1, the IV known at t"}
+REGIME_PANELS = {"y": "sorted on y, the realized outcome", "liv1": "sorted on liv1, the IV known at t"}
 LABEL_GAP = 0.05  # minimum vertical distance between two direct labels, as a share of the axis
 
 
@@ -143,7 +143,7 @@ def _legend_handles(har_iv: float, off_scale: bool) -> list[Line2D]:
     def dot(colour: str, label: str) -> Line2D:
         return Line2D([], [], marker="o", linestyle="none", markersize=7, color=colour, label=label)
 
-    handles = [dot(INK, "reference"), dot(ACCENT, "retained (step 5)"), dot(OTHER, "not retained"),
+    handles = [dot(INK, "reference"), dot(ACCENT, "retained"), dot(OTHER, "not retained"),
                Line2D([], [], color=SECONDARY, linewidth=1.2, linestyle=DASH, label=f"HAR-IV ({har_iv:.4f})")]
     if off_scale:
         handles.append(Line2D([], [], marker=r"$\uparrow$", linestyle="none", markersize=9, color=OTHER,
@@ -152,7 +152,7 @@ def _legend_handles(har_iv: float, off_scale: bool) -> list[Line2D]:
 
 
 def hyperparameter_figure(hp: str, table: pd.DataFrame, ylim: tuple[float, float], har_iv: float) -> Figure:
-    """One figure of section 13 from selection.hp_table: validation MSE in log of each value
+    """One hyperparameter figure from selection.hp_table: validation MSE in log of each value
     (mean +/- std over the seeds) on the common scale `ylim`, HAR-IV dashed."""
     fig = Figure(figsize=(6.4, 3.6), layout="constrained")
     ax = fig.subplots()
@@ -220,7 +220,7 @@ def two_by_two_figure(table: pd.DataFrame, title: str) -> Figure:
     return fig
 
 
-# ------------------------------------------------------------ phase 5: shared helpers
+# ------------------------------------------------------------ test figures: shared helpers
 
 
 def _pool_adjacent(z: np.ndarray) -> np.ndarray:
@@ -294,7 +294,7 @@ def _har_iv_handle() -> Line2D:
     return Line2D([], [], color=SECONDARY, linewidth=1.2, linestyle=DASH, label="HAR-IV (R² = 0)")
 
 
-# ------------------------------------------------------------ validation vs test (decision D4)
+# ------------------------------------------------------------ validation vs test
 
 
 def config_label(key: Key) -> str:
@@ -377,7 +377,7 @@ def _label_points(ax: Axes, points: dict[Key, tuple[float, float]], final: Key) 
 
 
 def _rho_text(summary: pd.DataFrame) -> str:
-    """Spearman's rho of decision D4, one part per subset of configurations, on two lines."""
+    """Spearman's rho, one part per subset of configurations, on two lines."""
     parts = []
     for subset, row in summary.iterrows():
         rho = f"{row['rho']:+.2f}".replace("-", "−")  # a true minus sign
@@ -401,7 +401,7 @@ def _scatter_legend(fig: Figure, off_scale: bool) -> None:
 
 def val_test_figure(ranking: pd.DataFrame, summary: pd.DataFrame, har_iv: tuple[float, float],
                     final: Key, title: str) -> Figure:
-    """Decision D4: every sweep configuration at (validation, test) mean MSE in log, +/- std
+    """Every sweep configuration at (validation, test) mean MSE in log, +/- std
     over the seeds; HAR-IV's two levels dashed; Spearman's rho written. `ranking` and `summary`
     come from evaluation.sweep_ranking and spearman_summary (results/test/spearman*.csv)."""
     fig = Figure(figsize=(7.2, 6.4), layout="constrained")
@@ -426,7 +426,7 @@ def val_test_figure(ranking: pd.DataFrame, summary: pd.DataFrame, har_iv: tuple[
     return fig
 
 
-# ------------------------------------------------------------ test by year and by regime (step 10)
+# ------------------------------------------------------------ test by year and by regime
 
 
 def _end_labels(ax: Axes, x_last: float, values: dict[str, float], with_value: str | None = None) -> None:
@@ -456,7 +456,7 @@ def year_labels(years: list[str], last_date: str | None = None) -> list[str]:
 
 def years_figure(years: pd.DataFrame, title: str, models: Iterable[str] = WITH_IV,
                  last_date: str | None = None, metric: str = "r2_oos_mse_log") -> Figure:
-    """Step 10: R2 against HAR-IV (the dashed zero line) of each model, year by year, from
+    """R2 against HAR-IV (the dashed zero line) of each model, year by year, from
     years.csv (columns subset, model, metric)."""
     models = _present(models, years)
     wide = years.pivot(index="subset", columns="model", values=metric)
@@ -498,7 +498,7 @@ def _regime_bars(ax: Axes, regimes: pd.DataFrame, column: str, models: list[str]
 
 def regimes_figure(regimes: pd.DataFrame, title: str, models: Iterable[str] = WITH_IV,
                    metric: str = "r2_oos_mse_log") -> Figure:
-    """Step 10 (decision C5): R2 against HAR-IV in and out of the top 10 % of days of every
+    """R2 against HAR-IV in and out of the top 10 % of days of every
     asset, sorted on y (left) and on liv1 (right), from regimes.csv."""
     models = _present(models, regimes)
     fig = Figure(figsize=(6.8, 3.8), layout="constrained")
@@ -522,7 +522,7 @@ def regimes_figure(regimes: pd.DataFrame, title: str, models: Iterable[str] = WI
 
 def pnl_figure(monthly: pd.DataFrame, title: str) -> Figure:
     """Metric 6: the cumulative P&L of each strategy, the running sum of its monthly portfolio
-    P&L (per unit of premium: a sum, not a product, section 8), from strategy_monthly.csv
+    P&L (per unit of premium, it can be below -1: a sum, not a product), from strategy_monthly.csv
     (index: month such as "2020-01", one column per strategy)."""
     cumulative = monthly.cumsum()
     months = pd.PeriodIndex(monthly.index, freq="M").to_timestamp()  # the month the position opens

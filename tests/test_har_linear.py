@@ -1,6 +1,6 @@
 """HAR baselines, and HAR-IV by OLS = a linear layer trained by gradient descent.
 
-CLAUDE.md sections 5.1, 7 (step 2) and 10, decision B2. For each synthetic
+A check of the whole training pipeline: for each synthetic
 asset, an nn.Linear(4, 1) trained by full-batch gradient descent on the MSE
 recovers the OLS coefficients of HAR-IV within 1e-3. Inputs are standardised
 (raw, X'X is so badly conditioned that ~10^5 steps would be needed), the

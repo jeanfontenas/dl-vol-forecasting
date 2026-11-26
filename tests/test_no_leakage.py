@@ -1,4 +1,4 @@
-"""No information from the future reaches an input (CLAUDE.md sections 4 and 10).
+"""No information from the future reaches an input.
 
 The most important tests of the project. They perturb the synthetic raw data
 after a date D, rerun the whole pipeline (cleaning, features, dataset) and

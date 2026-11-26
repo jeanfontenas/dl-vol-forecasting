@@ -1,4 +1,4 @@
-"""Guards of scripts/04_final_test.py (CLAUDE.md section 7, step 9).
+"""Guards of scripts/04_final_test.py, the single test run.
 
 The script is loaded from its file with importlib: its name starts with a digit, so
 `import` cannot read it. Every git guard runs on a small repository created in a
@@ -75,7 +75,7 @@ def test_a_modified_or_untracked_file_is_refused(ft: ModuleType, repo: Path) -> 
 
 def test_excluded_files_are_not_changes(ft: ModuleType, repo: Path) -> None:
     exclude = repo / ".git" / "info" / "exclude"
-    exclude.write_text(exclude.read_text() + "\nguide/\n")  # as oral_guide/ in the project
+    exclude.write_text(exclude.read_text() + "\nguide/\n")  # a personal folder, excluded locally
     (repo / "guide").mkdir()
     (repo / "guide" / "notes.typ").write_text("personal\n")
     ft.require_clean_repo(repo, synthetic=False)
@@ -114,6 +114,29 @@ def test_a_frozen_file_changed_after_the_freeze_is_refused(ft: ModuleType, repo:
     git(repo, "commit", "-q", "-am", "Phase 5: change the config")
     with pytest.raises(ft.GuardError, match="configs/base.yaml"):
         ft.require_frozen(repo, freeze)
+
+
+def test_check_freeze_is_strict_for_the_test(ft: ModuleType, repo: Path) -> None:
+    assert ft.check_freeze(repo, synthetic=False) == git(repo, "rev-parse", "HEAD~1")
+    (repo / "configs" / "base.yaml").write_text("a: 2\n")
+    git(repo, "commit", "-q", "-am", "Phase 6: change the config")
+    with pytest.raises(ft.GuardError, match="configs/base.yaml"):
+        ft.check_freeze(repo, synthetic=False)
+
+
+def test_check_freeze_only_warns_for_the_demo(ft: ModuleType, repo: Path, tmp_path_factory: pytest.TempPathFactory,
+                                              capsys: pytest.CaptureFixture[str]) -> None:
+    (repo / "configs" / "base.yaml").write_text("a: 2\n")  # a frozen file changed after the freeze
+    git(repo, "commit", "-q", "-am", "Phase 6: change the config")
+    assert ft.check_freeze(repo, synthetic=True) == "none"
+    assert "WARNING" in capsys.readouterr().out
+    bare = tmp_path_factory.mktemp("no_freeze")  # a history without any FREEZE commit
+    git(bare, "init", "-q")
+    (bare / "a.txt").write_text("a\n")
+    git(bare, "add", ".")
+    git(bare, "commit", "-q", "-m", "first commit")
+    assert ft.check_freeze(bare, synthetic=True) == "none"
+    assert "no FREEZE commit" in capsys.readouterr().out
 
 
 # ------------------------------------------------------------ results/test/ and --force

@@ -1,4 +1,4 @@
-"""The 5 networks (CLAUDE.md sections 5.2 and 10, decision B3).
+"""The 5 networks: output shape, parameter counts, seeds, dropout.
 
 Run `pytest tests/test_models.py -s -k table` to print the parameter table.
 """
@@ -14,7 +14,7 @@ from volforecast.models import build_model, count_parameters
 from volforecast.utils import set_seed
 
 ARCHS = ["mlp", "cnn", "lstm", "gru", "transformer"]
-SPEC_PARAMS = {"mlp": 9200, "cnn": 3000, "lstm": 5000, "gru": 3800, "transformer": 9000}  # section 5.2
+SPEC_PARAMS = {"mlp": 9200, "cnn": 3000, "lstm": 5000, "gru": 3800, "transformer": 9000}  # design sizes
 BASE_MODEL = load_base_config()["model"]
 
 
@@ -23,7 +23,7 @@ def _model_cfg(arch: str, info: str = "full", window: int = 22, dropout: float =
 
 
 def expected_params(arch: str, window: int, f: int, h: int = 32) -> int:
-    """Parameter counts written out from the layer sizes of section 5.2 (weights + biases)."""
+    """Parameter counts written out from the layer sizes of models.py (weights + biases)."""
     if arch == "mlp":
         return (window * f * 64 + 64) + (64 * 32 + 32) + (32 + 1)
     if arch == "cnn":
@@ -76,7 +76,8 @@ def test_same_seed_same_network(arch: str) -> None:
 
 @pytest.mark.parametrize("arch", ARCHS)
 def test_dropout_is_wired_and_switched_off_at_zero(arch: str) -> None:
-    """Decision B3: dropout 0 -> train mode = eval mode; dropout 0.5 -> they differ."""
+    """Dropout at its natural place in every network: dropout 0 -> train mode = eval mode;
+    dropout 0.5 -> they differ."""
     x = torch.randn(16, 22, 5)
     set_seed(0)
     model = build_model(_model_cfg(arch, dropout=0.0))

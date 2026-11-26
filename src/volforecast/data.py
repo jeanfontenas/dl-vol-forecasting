@@ -1,4 +1,4 @@
-"""Bloomberg loading, universe selection and cleaning (CLAUDE.md section 2).
+"""Bloomberg loading, universe selection and cleaning.
 
 Pipeline of ``clean_panel``:
     prices: rule 1 -> rule 2 -> rule 2b, then IV: rule 3
@@ -36,7 +36,7 @@ FFILL_LIMIT = 5                 # rule 5
 
 # Windows checked by spike_diagnostics: name -> (start, end, ticker or None for all assets)
 Windows = dict[str, tuple[str, str, str | None]]
-KNOWN_SPIKE_CASES: Windows = {   # artefacts rule 4 must catch (CLAUDE.md section 2)
+KNOWN_SPIKE_CASES: Windows = {   # artefacts rule 4 must catch
     "expiry_2010_04_16": ("2010-04-16", "2010-04-16", None),
     "expiry_2010_07_16": ("2010-07-16", "2010-07-16", None),
     "tmo_2006_12": ("2006-12-01", "2006-12-31", "TMO"),
@@ -260,7 +260,7 @@ def select_universe(df: pd.DataFrame, iv_start_before: dt.date) -> pd.DataFrame:
 
 
 def clean_panel(raw: pd.DataFrame, iv_start_before: dt.date) -> CleanResult:
-    """Apply the whole cleaning of CLAUDE.md section 2, in the decided order."""
+    """Apply the whole cleaning, in the order given at the top of this module."""
     df = _prepare(raw)
     counts: Counts = {"n_rows_raw": _count(df, pd.Series(True, index=df.index))}
     for rule in (drop_empty_rows, drop_bad_prices, fill_missing_open,

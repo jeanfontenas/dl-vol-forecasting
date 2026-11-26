@@ -1,4 +1,4 @@
-"""Figures of the sweep, the 2x2 table and the test (CLAUDE.md section 13; decision of 26/11/2026 on the scale).
+"""Figures of the sweep (one common scale), the 2x2 table and the test.
 
 Toy tables only: no data, no training. The figures are drawn into memory to make
 sure they render, never shown.
@@ -102,7 +102,7 @@ def test_two_by_two_table_and_figure() -> None:
     assert "IV: −20.0 %" in [t.get_text() for t in fig.axes[0].texts]
 
 
-# ------------------------------------------------------------ phase 5: the test figures
+# ------------------------------------------------------------ the test figures
 
 
 def _toy_ranking() -> pd.DataFrame:

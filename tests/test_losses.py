@@ -1,4 +1,4 @@
-"""Training losses on the ln RV scale (CLAUDE.md sections 6 and 10, decision C3)."""
+"""Training losses on the ln RV scale."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ def test_qlike_is_nonnegative_and_zero_only_when_y_hat_equals_y() -> None:
     ("mse_log", np.mean),                               # E[ln RV]: median scale
 ])
 def test_best_constant_forecast(loss: str, best) -> None:
-    """The constant c minimising the mean loss, found numerically (section 10)."""
+    """The constant c minimising the mean loss, found numerically."""
     y = _log_rv()
     fn = get_loss(loss, LossConstants(s=float(np.std(np.exp(y))), y_max=float(y.max() + 1)))
     found = minimize_scalar(lambda c: float(fn(_t(np.full_like(y, c)), _t(y))),

@@ -6,6 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "volforecast"
 version = "0.1.0"
 description = "Do option markets know before? Deep learning vs. HAR-IV for realized volatility forecasting"
+readme = "README.md"
+authors = [{name = "Jean Fontenas"}, {name = "Noé Frégonèse"}]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy",

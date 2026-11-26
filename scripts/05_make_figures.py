@@ -1,4 +1,4 @@
-"""Every figure of CLAUDE.md section 13, from results/ only (no panel, no training).
+"""Every figure of the project, from results/ only (no panel, no training).
 
     python scripts/05_make_figures.py              # results/figures/*.png
     python scripts/05_make_figures.py --synthetic  # synthetic_out/results/figures/
@@ -61,12 +61,20 @@ def read_metrics(folder: Path) -> pd.DataFrame:
 # ------------------------------------------------------------ validation figures
 
 
+def warn_if_code_changed(runs_code_hash: str) -> None:
+    """The figures read the recorded results: a training code that differs from the one of
+    the runs (even by a comment) is reported, not refused."""
+    if code_hash() != runs_code_hash:
+        print(f"WARNING: code_hash is {code_hash()}, the runs were made with {runs_code_hash}: "
+              "the figures show the recorded results of those runs")
+
+
 def sweep_tables(cfg: Config, sweep: Sweep, results: Path, final_config: dict[str, Any]) -> dict[str, pd.DataFrame]:
-    """Step 5 for each hyperparameter (selection.hp_table), from runs.csv. The run_ids are
-    recomputed with the fingerprints of final_config.yaml: the panel is not needed."""
+    """The decision rule for each hyperparameter (selection.hp_table), from runs.csv. The
+    run_ids are recomputed with the fingerprints of final_config.yaml: neither the panel nor
+    the training code is needed."""
     fingerprints = final_config["fingerprints"]
-    if code_hash() != fingerprints["code_hash"]:
-        raise SystemExit("code_hash changed since the runs: the recomputed run_ids would not match")
+    warn_if_code_changed(fingerprints["code_hash"])
     groups = run_groups(expand_sweep(cfg, sweep), cfg["train"]["seeds"], fingerprints, window_max(sweep))
     summary = summarize(read_runs(results / RUNS_FILE), groups)
     return {hp: hp_table(summary, sweep, cfg, hp) for hp in sweep}
@@ -95,7 +103,7 @@ def period_of_test(folder: Path) -> tuple[str, str]:
 
 
 def figures_of_test(results: Path, final_config: dict[str, Any]) -> dict[str, Figure]:
-    """The figures of the test run (results/test/), section 13."""
+    """The figures of the test run (results/test/)."""
     folder = results / TEST_DIR
     period, last_date = period_of_test(folder)
     metrics = read_metrics(folder)

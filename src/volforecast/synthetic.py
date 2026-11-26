@@ -38,7 +38,7 @@ ANOMALY_COUNTS = {
     "ohlc_missing": 4,        # whole OHLC missing, like an SX5E holiday row
     "high_eq_low": 3,         # O = H = L = C: Garman-Klass variance is 0
     "open_missing": 5,
-    "open_outside_range": 2,  # open far above the high: Garman-Klass < 0 (open point C1)
+    "open_outside_range": 2,  # open far above the high: Garman-Klass < 0 (rule 2b)
     "iv_too_low": 1,          # 1.18, like NKY on 2024-02-07
     "iv_too_high": 1,
     "iv_spike": 3,            # IV1M = 3 x median of the 10 previous rows (ln 3 > ln 2.5)

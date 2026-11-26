@@ -1,4 +1,4 @@
-"""Metrics 1 to 6 match their definitions (CLAUDE.md section 8)."""
+"""Metrics 1 to 6 match their definitions."""
 
 from __future__ import annotations
 
@@ -183,7 +183,7 @@ def test_positions_signal_and_pnl() -> None:
 def test_raw_iv_never_sells_and_always_short_always_does() -> None:
     meta = _strategy_meta()
     rows = np.arange(len(meta))
-    raw = strategy_positions(meta, rows, meta["liv1"].to_numpy())  # decision B5
+    raw = strategy_positions(meta, rows, meta["liv1"].to_numpy())  # raw IV: the signal is never true
     assert not raw["short"].any()
     assert np.isnan(sharpe(monthly_pnl(raw)))
     assert strategy_positions(meta, rows, None)["short"].all()

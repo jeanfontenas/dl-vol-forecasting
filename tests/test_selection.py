@@ -1,4 +1,4 @@
-"""Decision rule, combination and prices-only network (CLAUDE.md section 7, decisions C4, C7, E5).
+"""Decision rule, combination, prices-only and same-information networks.
 
 Every test runs on a toy runs.csv: no data, no training, a few milliseconds.
 """
@@ -62,7 +62,7 @@ def _summary(groups: dict[Key, list[float | None | str]]) -> pd.DataFrame:
     return summarize(*_toy(groups))
 
 
-# ------------------------------------------------------------ summary and rule (step 5)
+# ------------------------------------------------------------ summary and decision rule
 
 
 def test_summary_counts_seeds_and_uses_ddof_1() -> None:
@@ -90,7 +90,7 @@ def test_beats_needs_a_gap_larger_than_the_larger_std(values: list[float], expec
 
 def test_a_failed_seed_is_never_retained_and_blocks_the_reference() -> None:
     table = _summary({REFERENCE_KEY: REF, ("loss", "qlike"): [0.30, 0.30, None]})
-    assert not beats(group_row(table, ("loss", "qlike")), group_row(table, REFERENCE_KEY))  # decision C7
+    assert not beats(group_row(table, ("loss", "qlike")), group_row(table, REFERENCE_KEY))  # a failed seed
     broken = _summary({REFERENCE_KEY: [0.383, 0.382, None], ("arch", "lstm"): [0.30, 0.30, 0.30]})
     with pytest.raises(SelectionError):
         winners(broken)
@@ -121,7 +121,7 @@ def test_hp_table_lists_the_values_of_sweep_yaml_with_their_verdict(base_config:
         REFERENCE_KEY: REF,                               # window 22
         ("window", "5"): [0.380, 0.381, 0.382],           # beats the reference, but 66 is lower
         ("window", "66"): [0.379, 0.380, 0.381],          # retained
-        ("window", "132"): [0.30, 0.30, None],            # lowest values, but a failed seed (C7)
+        ("window", "132"): [0.30, 0.30, None],            # lowest values, but a failed seed
         ("arch", "lstm"): [0.3815, 0.3825, 0.3835],       # another hyperparameter: not in the table
     }), sweep_config, base_config, "window")
     assert list(table.index) == ["5", "22", "66", "132"]  # sweep.yaml order, the reference at its place
@@ -152,7 +152,7 @@ def test_winners_wait_for_every_run_and_may_be_empty() -> None:
     assert win.empty and final_choice(table, win, None) == (REFERENCE_KEY, "no value beats the reference")
 
 
-# ------------------------------------------------------------ combination (step 6)
+# ------------------------------------------------------------ combination
 
 
 def _win(*keys: Key) -> pd.DataFrame:
@@ -198,7 +198,7 @@ def test_final_choice_waits_for_the_combination() -> None:
         final_choice(table, win, comb)
 
 
-# ------------------------------------------------------------ prices-only network (step 7)
+# ------------------------------------------------------------ prices-only network
 
 
 def test_prices_only_specs_reuse_the_sweep_run(base_config: Config, sweep_config: Sweep) -> None:
@@ -224,7 +224,7 @@ def test_prices_only_window_is_the_plain_minimum_without_failed_seeds() -> None:
         prices_only_window(_summary({("prices_only", "5"): [0.40, 0.40, MISSING]}))
 
 
-# ------------------------------------------------------------ same-information network (B7)
+# ------------------------------------------------------------ same-information network
 
 
 def test_same_info_spec_reuses_the_sweep_run_or_the_final_itself(base_config: Config,
@@ -237,7 +237,7 @@ def test_same_info_spec_reuses_the_sweep_run_or_the_final_itself(base_config: Co
     model = same_info_spec(specs[("window", "66")]).config["model"]
     assert (model["info"], model["window"]) == ("prices_iv1m", 66)  # every other value of the final is kept
     broken = _summary({("same_info", "prices_iv1m"): [0.38, None, 0.38]})
-    with pytest.raises(SelectionError):  # a failed seed: the user decides (decision C7)
+    with pytest.raises(SelectionError):  # a failed seed: the rule cannot decide
         require_usable(group_row(broken, ("same_info", "prices_iv1m")), "same-information network")
 
 

@@ -1,7 +1,6 @@
-# Bloomberg data and anything derived from it: never committed (CLAUDE.md section 12)
+# Bloomberg data and anything derived from it: never committed (licence of the data)
 data/
 cache/
-reference/
 results/test/predictions*
 *.xlsx
 *.ods
@@ -12,7 +11,7 @@ results/test/predictions*
 models/
 *.pt
 
-# Outputs of the --synthetic demo (CLAUDE.md section 9)
+# Outputs of the synthetic demo (scripts/run_demo.py, or any script with --synthetic)
 synthetic_out/
 
 # Python and tooling

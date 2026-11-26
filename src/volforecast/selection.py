@@ -1,14 +1,14 @@
-"""Decision rule, combination, prices-only and same-information networks (CLAUDE.md section 7).
+"""Decision rule, combination, prices-only and same-information networks.
 
 This module reads runs.csv and decides; it trains nothing, so it is left out
-of code_hash (decision E5). A *group* is one configuration: its runs, one per
-seed, found by run_id. A run reused from the sweep keeps its sweep label, so
-labels are never used to find runs (decision C4). Every comparison uses the
-validation MSE in log (val_mse_log), already on the median scale whatever
-the training loss (section 8).
+of code_hash. A *group* is one configuration: its runs, one per seed, found by
+run_id. A run reused from the sweep keeps its sweep label, so labels are never
+used to find runs. Every comparison uses the validation MSE in log
+(val_mse_log), already on the median scale whatever the training loss.
 
-The same-information network (decision B7) is the final configuration with
-HAR-IV's information: info=prices_iv1m.
+A value with a failed seed is never retained: dropping the seed that diverges
+(the worst outcome) would flatter the mean. The same-information network is the
+final configuration with HAR-IV's information: info=prices_iv1m.
 """
 
 from __future__ import annotations
@@ -31,16 +31,17 @@ REFERENCE_KEY: Key = ("reference", "reference")
 COMBINATION_HP = "combination"
 PRICES_ONLY_HP = "prices_only"
 SAME_INFO_HP = "same_info"
-SAME_INFO = "prices_iv1m"  # lgk and liv1, like HAR-IV, plus ret (decision B7)
+SAME_INFO = "prices_iv1m"  # lgk and liv1, like HAR-IV, plus ret
 # Verdicts of the per-hyperparameter table (notebook 02 and the figures)
 VERDICT_REFERENCE = "reference"
 VERDICT_RETAINED = "retained"
-VERDICT_NOT_BEST = "beats the reference, another value is lower"  # decision C4
-VERDICT_FAILED = "not retained: a seed failed or is missing"      # decision C7
+VERDICT_NOT_BEST = "beats the reference, another value is lower"  # one value per hyperparameter
+VERDICT_FAILED = "not retained: a seed failed or is missing"
 VERDICT_NO = "not retained"
 FINAL_CONFIG_FILE = "final_config.yaml"
 FINAL_CONFIG_HEADER = (
-    "# Written by scripts/03_run_sweep.py --stage prices_only (CLAUDE.md section 7, steps 5 to 7, B7).\n"
+    "# Written by scripts/03_run_sweep.py --stage prices_only: the final configuration and the networks\n"
+    "# evaluated on the test split, with the decision trail.\n"
     "# Validation only: no test metric before the FREEZE commit.\n"
 )
 
@@ -78,8 +79,8 @@ def summarize(runs: pd.DataFrame, groups: Groups) -> pd.DataFrame:
 
 
 def run_groups(specs: list[RunSpec], seeds: list[int], fingerprints: dict[str, str], w_max: int) -> Groups:
-    """run_id of every (configuration, seed), recomputed from the configuration (decision C4)
-    and the fingerprints written in final_config.yaml: no need to load the panel."""
+    """run_id of every (configuration, seed), recomputed from the configuration and the
+    fingerprints written in final_config.yaml: no need to load the panel."""
     return {(s.hp, s.value): {seed: make_run_id(s.config, seed, fingerprints["data_hash"],
                                                 fingerprints["code_hash"], w_max)
                               for seed in seeds} for s in specs}
@@ -98,26 +99,26 @@ def require_trained(table: pd.DataFrame, what: str) -> None:
 
 
 def usable(group: pd.Series) -> bool:
-    """Every seed trained and none failed (decision C7)."""
+    """Every seed trained and none failed."""
     return bool(group["failed"] == 0 and group["missing"] == 0)
 
 
-# ------------------------------------------------------------ step 5: decision rule
+# ------------------------------------------------------------ decision rule
 
 
 def require_usable(group: pd.Series, what: str) -> None:
-    """Stop if a seed of this group failed or is missing: the user decides (decision C7)."""
+    """Stop if a seed of this group failed or is missing: the rule cannot decide."""
     if not usable(group):
         raise SelectionError(f"{what} {group.name}: a seed failed or is missing, the rule cannot decide")
 
 
 def check_reference(reference: pd.Series) -> None:
-    """The rule needs every seed of the reference (decision C7)."""
+    """The rule needs every seed of the reference."""
     require_usable(reference, "reference")
 
 
 def beats(candidate: pd.Series, reference: pd.Series) -> bool:
-    """Step 5: mean(c) < mean(r) - max(std(c), std(r)); never with a failed seed (decision C7)."""
+    """The decision rule: mean(c) < mean(r) - max(std(c), std(r)); never with a failed seed."""
     check_reference(reference)
     if not usable(candidate):
         return False
@@ -128,8 +129,8 @@ def beats(candidate: pd.Series, reference: pd.Series) -> bool:
 
 
 def winners(summary: pd.DataFrame) -> pd.DataFrame:
-    """Step 5: the values that beat the reference, at most one per hyperparameter (the
-    lowest mean, decision C4), sorted by mean: the first row is the best single change."""
+    """The values that beat the reference, at most one per hyperparameter (the lowest
+    mean), sorted by mean: the first row is the best single change."""
     require_trained(summary, "sweep")
     reference = group_row(summary, REFERENCE_KEY)
     check_reference(reference)
@@ -139,7 +140,7 @@ def winners(summary: pd.DataFrame) -> pd.DataFrame:
 
 
 def rule_threshold(candidate: pd.Series, opponent: pd.Series) -> float:
-    """Step 5: the mean a candidate must go below to beat its opponent,
+    """The mean a candidate must go below to beat its opponent,
     mean(opponent) - max(std(candidate), std(opponent)). For display: beats() decides."""
     return float(opponent["mean"] - np.max([candidate["std"], opponent["std"]]))
 
@@ -150,7 +151,7 @@ def _is_reference_value(base: Config, overrides: dict[str, Any]) -> bool:
 
 
 def _verdict(key: Key, group: pd.Series, reference: pd.Series, retained: set[Key]) -> str:
-    """Step 5 for one value, in words (decisions C4 and C7)."""
+    """The decision rule for one value, in words."""
     if key == REFERENCE_KEY:
         return VERDICT_REFERENCE
     if key in retained:
@@ -161,7 +162,7 @@ def _verdict(key: Key, group: pd.Series, reference: pd.Series, retained: set[Key
 
 
 def hp_table(summary: pd.DataFrame, sweep: Sweep, base: Config, hp: str) -> pd.DataFrame:
-    """Step 5 for one hyperparameter: its values in the order of sweep.yaml (the reference at
+    """The decision rule for one hyperparameter: its values in the order of sweep.yaml (the reference at
     its place), mean and std (ddof=1) over the seeds, threshold of the rule, margin
     (threshold - mean: > 0 means the value beats the reference) and verdict."""
     reference = group_row(summary, REFERENCE_KEY)
@@ -178,7 +179,7 @@ def hp_table(summary: pd.DataFrame, sweep: Sweep, base: Config, hp: str) -> pd.D
     return pd.DataFrame(rows).set_index("value")
 
 
-# ------------------------------------------------------------ step 6: combination
+# ------------------------------------------------------------ combination
 
 
 def combined_overrides(sweep: Sweep, keys: list[Key]) -> dict[str, Any]:
@@ -194,9 +195,9 @@ def combined_overrides(sweep: Sweep, keys: list[Key]) -> dict[str, Any]:
 
 
 def combination_spec(base: Config, sweep: Sweep, win: pd.DataFrame) -> RunSpec:
-    """Step 6: the reference with every winning value; label such as 'arch=lstm+window=66'."""
+    """The reference with every winning value; label such as 'arch=lstm+window=66'."""
     if len(win) < 2:
-        raise SelectionError("a combination needs at least 2 winning values (decision C4)")
+        raise SelectionError("a combination needs at least 2 winning values")
     keys = [key for hp in sweep for key in win.index if key[0] == hp]  # in the sweep order
     cfg = copy.deepcopy(base)  # never modify the base configuration
     cfg["model"].update(combined_overrides(sweep, keys))
@@ -207,7 +208,9 @@ def combination_spec(base: Config, sweep: Sweep, win: pd.DataFrame) -> RunSpec:
 
 def final_choice(summary: pd.DataFrame, win: pd.DataFrame,
                  combination: pd.Series | None) -> tuple[Key, str]:
-    """Step 6 (decision C4): the key of the final configuration, and why."""
+    """The key of the final configuration, and why. The combination is kept only if it beats,
+    with the same rule, the reference and the best single change; in doubt, the configuration
+    closest to the reference is kept."""
     if win.empty:
         return REFERENCE_KEY, "no value beats the reference"
     best = win.iloc[0]
@@ -220,11 +223,11 @@ def final_choice(summary: pd.DataFrame, win: pd.DataFrame,
     return best.name, "the combination does not beat both: the best single change is kept"
 
 
-# ------------------------------------------------------------ step 7: prices-only network
+# ------------------------------------------------------------ prices-only network
 
 
 def prices_only_specs(final: RunSpec, sweep: Sweep) -> list[RunSpec]:
-    """Step 7: the final configuration with info=prices, at every window of the sweep."""
+    """The final configuration with info=prices, at every window of the sweep."""
     if final.config["model"]["info"] == "prices":
         raise SelectionError("the final configuration already uses prices only: the user decides")
     specs = []
@@ -236,8 +239,8 @@ def prices_only_specs(final: RunSpec, sweep: Sweep) -> list[RunSpec]:
 
 
 def prices_only_window(table: pd.DataFrame) -> Key:
-    """Step 7 (decision C4): the window of lowest mean, without the standard-deviation rule;
-    a window with a failed seed is set aside (decision C7)."""
+    """The window of lowest mean, without the standard-deviation rule (the best competitor
+    without IV); a window with a failed seed is set aside."""
     require_trained(table, "prices-only network")
     kept = table[table["failed"] == 0]
     if kept.empty:
@@ -245,12 +248,12 @@ def prices_only_window(table: pd.DataFrame) -> Key:
     return kept["mean"].idxmin()  # first of equal means: the sweep order
 
 
-# ------------------------------------------------------------ same-information network (B7)
+# ------------------------------------------------------------ same-information network
 
 
 def same_info_spec(final: RunSpec) -> RunSpec:
-    """Decision B7: the final configuration with info=prices_iv1m; the final configuration
-    itself if it already uses it (same runs, nothing to train)."""
+    """The final configuration with info=prices_iv1m; the final configuration itself if it
+    already uses it (same runs, nothing to train)."""
     if final.config["model"]["info"] == SAME_INFO:
         return final
     cfg = copy.deepcopy(final.config)  # never modify the final configuration
@@ -294,7 +297,7 @@ def write_final_config(path: Path, record: dict[str, Any]) -> None:
 
 
 def read_final_config(path: Path) -> dict[str, Any]:
-    """final_config.yaml as written by write_final_config; stops if step 7 has not run yet."""
+    """final_config.yaml as written by write_final_config; stops if it does not exist yet."""
     if not path.exists():
         raise SelectionError(f"{path} not found: run --stage prices_only first")
     with open(path, encoding="utf-8") as f:

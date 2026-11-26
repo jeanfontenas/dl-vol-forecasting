@@ -1,4 +1,4 @@
-"""Features, target and HAR regressors match their definitions (CLAUDE.md section 3)."""
+"""Features, target and HAR regressors match their definitions."""
 
 from __future__ import annotations
 

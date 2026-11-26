@@ -1,10 +1,10 @@
-"""One-at-a-time sweep and protocol steps 5 to 7, resumable (CLAUDE.md section 7).
+"""One-at-a-time sweep, then the decisions that lead to the final configuration, resumable.
 
-    python scripts/03_run_sweep.py                         # step 4: the 17 configurations x 3 seeds
-    python scripts/03_run_sweep.py --only reference        # the reference GRU only (phase 3)
+    python scripts/03_run_sweep.py                         # the sweep: 17 configurations x 3 seeds
+    python scripts/03_run_sweep.py --only reference        # the reference GRU only
     python scripts/03_run_sweep.py --benchmark             # seconds per epoch of each configuration
-    python scripts/03_run_sweep.py --stage combination     # steps 5-6: winners, combination if >= 2
-    python scripts/03_run_sweep.py --stage prices_only     # step 7 and B7, then results/final_config.yaml
+    python scripts/03_run_sweep.py --stage combination     # decision rule, combination if >= 2 winners
+    python scripts/03_run_sweep.py --stage prices_only     # prices-only and same-information networks, final_config.yaml
     python scripts/03_run_sweep.py --stage report          # the 6 metrics on validation, results/validation/
     python scripts/03_run_sweep.py --stage ... --dry-run   # print the decisions, train nothing
     python scripts/03_run_sweep.py --synthetic ...         # demo: outputs under synthetic_out/
@@ -99,7 +99,8 @@ def parse_args() -> argparse.Namespace:
                              "(nothing written to runs.csv)")
     parser.add_argument("--benchmark-epochs", type=int, default=2)
     parser.add_argument("--stage", choices=STAGES, default="sweep",
-                        help="sweep (step 4, default), combination (steps 5-6), prices_only (step 7 and B7), "
+                        help="sweep (default), combination (decision rule, then combination), prices_only "
+                             "(prices-only and same-information networks), "
                              "report (the 6 metrics on the validation split)")
     parser.add_argument("--dry-run", action="store_true",
                         help="with --stage combination or prices_only: print the decisions, train nothing")
@@ -124,7 +125,7 @@ def select_specs(specs: list[RunSpec], only: list[str] | None) -> list[RunSpec]:
     return [s for s in specs if s.hp in only]
 
 
-# ------------------------------------------------------------ benchmark (decision D5)
+# ------------------------------------------------------------ benchmark (compute budget)
 
 
 def run_benchmark(ds: PanelDataset, specs: list[RunSpec], epochs: int, results: Path) -> None:
@@ -224,11 +225,12 @@ def report(ctx: RunContext, run_ids: list[str], horizon: int) -> None:
               f"{', '.join(f'seed {s}: {c:.4f}' for s, c in corr.items())}")
 
 
-# ------------------------------------------------------------ steps 5 to 7 (decisions C4, C7, E5)
+# ------------------------------------------------------------ decision rule, combination, prices-only network
 
 
 def group_ids(ctx: RunContext, specs: list[RunSpec], seeds: list[int]) -> Groups:
-    """run_id of every (configuration, seed), recomputed from the configuration (decision C4)."""
+    """run_id of every (configuration, seed), recomputed from the configuration: a run already
+    trained by the sweep is found again whatever its hp and value labels."""
     return {(s.hp, s.value): {seed: make_run_id(s.config, seed, ctx.data_hash, ctx.code_hash, ctx.ds.w_max)
                               for seed in seeds} for s in specs}
 
@@ -248,7 +250,8 @@ def print_summary(title: str, table: pd.DataFrame) -> None:
 
 @dataclass(frozen=True)
 class Decision:
-    """Steps 5 and 6 read from runs.csv: the reference, the final configuration, the tables."""
+    """Decision rule and combination, read from runs.csv: the reference, the final configuration,
+    the tables."""
 
     reference: Choice
     final: Choice
@@ -257,7 +260,8 @@ class Decision:
 
 
 def decide_final(ctx: RunContext, cfg: Config, sweep: Sweep, seeds: list[int]) -> Decision:
-    """Steps 5 and 6; with at least 2 winning values, the combination must be trained already."""
+    """Decision rule and combination; with at least 2 winning values, the combination must be
+    trained already."""
     specs = {(s.hp, s.value): s for s in expand_sweep(cfg, sweep)}
     summary, groups = summarize_specs(ctx, list(specs.values()), seeds)
     tables = {"sweep": summary, "winners": winners(summary)}
@@ -285,16 +289,16 @@ def print_decision(d: Decision) -> None:
 
 
 def stage_combination(ctx: RunContext, cfg: Config, sweep: Sweep, seeds: list[int], dry_run: bool) -> None:
-    """Steps 5 and 6: winning values, then their combination if at least 2 values win (C4)."""
+    """Winning values of the decision rule, then their combination if at least 2 values win."""
     summary, _ = summarize_specs(ctx, expand_sweep(cfg, sweep), seeds)
     print_summary("Sweep, validation MSE log over the seeds", summary)
     win = winners(summary)
-    print_summary("Winning values (step 5), best first", win)
+    print_summary("Winning values (decision rule), best first", win)
     if len(win) < 2:
-        print("\nFewer than 2 winning values: no combination to train (decision C4).")
+        print("\nFewer than 2 winning values: no combination to train.")
     else:
         spec = combination_spec(cfg, sweep, win)
-        print(f"\nCombination (step 6): {spec.value}", flush=True)
+        print(f"\nCombination of the winning values: {spec.value}", flush=True)
         if dry_run:
             return
         run_all(ctx, [spec], seeds)
@@ -302,8 +306,9 @@ def stage_combination(ctx: RunContext, cfg: Config, sweep: Sweep, seeds: list[in
 
 
 def stage_prices_only(ctx: RunContext, cfg: Config, sweep: Sweep, seeds: list[int], dry_run: bool) -> None:
-    """Step 7 and decision B7: the final configuration with info=prices at every window, and with
-    HAR-IV's information (info=prices_iv1m); then writes final_config.yaml."""
+    """The final configuration with info=prices at every window (prices-only network), and with
+    HAR-IV's information (info=prices_iv1m, same-information network); then writes
+    final_config.yaml."""
     decision = decide_final(ctx, cfg, sweep, seeds)
     print_decision(decision)
     prices = {(s.hp, s.value): s for s in prices_only_specs(decision.final.spec, sweep)}
@@ -311,9 +316,9 @@ def stage_prices_only(ctx: RunContext, cfg: Config, sweep: Sweep, seeds: list[in
     if not dry_run:
         run_all(ctx, [*prices.values(), same], seeds)  # runs already in runs.csv are skipped
     table, groups = summarize_specs(ctx, list(prices.values()), seeds)
-    print_summary("Prices-only windows, step 7 (missing = still to train)", table)
+    print_summary("Prices-only windows (missing = still to train)", table)
     same_table, same_groups = summarize_specs(ctx, [same], seeds)
-    print_summary("Same information as HAR-IV, info=prices_iv1m (decision B7)", same_table)
+    print_summary("Same information as HAR-IV, info=prices_iv1m", same_table)
     if dry_run:
         return
     key, same_key = prices_only_window(table), (same.hp, same.value)
@@ -333,14 +338,14 @@ def stage_prices_only(ctx: RunContext, cfg: Config, sweep: Sweep, seeds: list[in
 
 
 def stage_report(ctx: RunContext, cfg: Config) -> None:
-    """The 6 metrics on the validation split for the models of the test (section 7, step 9;
-    decisions F1, B7, C5); writes results/validation/*.csv. Validation only."""
+    """The 6 metrics on the validation split for the models of the test, each network being the
+    ensemble of its seeds; writes results/validation/*.csv. Validation only."""
     final_config = read_final_config(ctx.results / FINAL_CONFIG_FILE)
     kept = evaluated_networks(final_config)
     for name in NETWORKS:
         if name not in kept:
             twin = next(k for k, r in kept.items() if r["run_ids"] == final_config[NETWORKS[name]]["run_ids"])
-            print(f"{name}: same runs as {twin}, shown once (decision B7)")
+            print(f"{name}: same runs as {twin}, shown once")
     baselines = baseline_split_forecasts(ctx.ds, fit_baselines(ctx.ds.meta, ctx.ds.splits["train"]), "val")
     networks, seeds = network_forecasts(ctx.ds, ctx.models, final_config, "val")
     tables, always = evaluate(ctx.ds, "val", {**baselines, **networks}, cfg)

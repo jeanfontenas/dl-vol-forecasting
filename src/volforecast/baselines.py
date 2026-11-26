@@ -1,6 +1,6 @@
 """Baselines: HAR-RV and HAR-IV (OLS asset by asset on the train split), raw IV.
 
-CLAUDE.md section 5.1. HAR forecasts estimate E[ln RV] (median scale); the
+HAR forecasts estimate E[ln RV] (median scale); the
 raw IV, ln of the 21-day implied variance, is used as is on both scales.
 """
 
@@ -69,7 +69,7 @@ def validation_sigma2(meta: pd.DataFrame, val_rows: np.ndarray,
                       coefs: dict[str, pd.DataFrame]) -> dict[str, float]:
     """sigma2_val of each baseline: residual variance on the validation split.
 
-    NaN for raw IV: it is never adjusted (section 8).
+    NaN for raw IV: it is never adjusted.
     """
     y = meta["y"].to_numpy()[val_rows]
     preds = baseline_predictions(meta, val_rows, coefs)

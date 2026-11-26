@@ -1,6 +1,6 @@
 """Baselines on the validation split: HAR-RV, HAR-IV and raw IV.
 
-CLAUDE.md section 7, step 1. Prints aggregates only, never Bloomberg rows.
+First step of the protocol. Prints aggregates only, never Bloomberg rows.
 The test split is only counted: no test forecast before the FREEZE commit.
 
     python scripts/02_run_baselines.py              # Bloomberg data
@@ -65,7 +65,7 @@ def print_tables(sizes: pd.DataFrame, metrics: pd.DataFrame, dm: pd.DataFrame,
     forecast_cols = [c for c in metrics.columns if not c.startswith("strat_")]
     print("\nValidation, metrics 1-4 (r2_oos: against HAR-IV)")
     print(metrics[forecast_cols].dropna(how="all").to_string(float_format=_fmt))
-    print("\nValidation, metric 6: variance premium strategy (raw IV excluded, decision B5)")
+    print("\nValidation, metric 6: variance premium strategy (raw IV excluded: its signal is never true)")
     strat = metrics.filter(like="strat_").dropna(how="all")
     print(strat.rename(columns=lambda c: c.removeprefix("strat_")).to_string(float_format=_fmt))
     print(f"\nDiebold-Mariano against {REFERENCE} (stat > 0: model better; "
@@ -74,14 +74,15 @@ def print_tables(sizes: pd.DataFrame, metrics: pd.DataFrame, dm: pd.DataFrame,
     print("\nHAR coefficients, median over assets")
     medians = pd.DataFrame({name: c.median() for name, c in coefs.items()})
     print(medians.reindex(["const", *HAR_IV_COLUMNS]).to_string(float_format=lambda x: f"{x:.3f}"))
-    print("\nPositions vs next position (decision B6): "
+    print("\nPositions vs next position (a month is not always 21 trading days): "
           f"overlap {overlap['share_overlap']:.1%}, exact {overlap['share_exact']:.1%}, "
           f"gap {overlap['share_gap']:.1%}; max overlap {overlap['max_overlap_days']} days, "
           f"max gap {overlap['max_gap_days']} days")
 
 
 def print_stride_check(panel: pd.DataFrame, cfg: Config, w_max: int) -> None:
-    """Decision B4: with train_stride > 1, HAR-IV val MSE without stride, for information only."""
+    """With train_stride > 1, HAR is fitted on the same subsample as the networks; its validation
+    MSE without stride is printed for information only."""
     if cfg["train"]["train_stride"] == 1:
         return
     full_cfg = copy.deepcopy(cfg)

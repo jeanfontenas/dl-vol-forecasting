@@ -1,17 +1,20 @@
-"""The 6 metrics of a set of forecasts on one split (CLAUDE.md sections 7 and 8).
+"""The 6 metrics of a set of forecasts on one split.
 
 The same code evaluates the validation split (03_run_sweep.py --stage report)
 and, once, the test split (04_final_test.py). It trains nothing, so it is left
-out of code_hash (decision E5). Every table holds aggregates only.
+out of code_hash. Every table holds aggregates only.
 
-- Networks (decision F1): each one is the ensemble of its seeds, i.e. the mean
-  of their forecasts; a line per network also gives the MSE of each seed.
-- Regimes (decision C5): per asset, the 10 % of days with the highest y (main
-  table) or the highest IV of the day, liv1 (complement, known at t).
-- Strategy month by month (phase 5): the portfolio P&L of each month, an
-  average over the assets, for the cumulative P&L figure.
-- Spearman (decision D4): the 17 configurations of the sweep ranked by the mean
-  of their per-seed MSE in log, on validation and on test, from saved weights.
+- Networks: each one is the ensemble of its seeds, i.e. the mean of their
+  forecasts (one series, without the initialisation noise that HAR does not
+  have); a line per network also gives the MSE of each seed.
+- Regimes: per asset, the 10 % of days with the highest y (main table) or the
+  highest IV of the day, liv1 (complement, known at t). Each asset weighs the
+  same; a common threshold would mix "volatile asset" and "turbulent period".
+- Strategy month by month: the portfolio P&L of each month, an average over the
+  assets, for the cumulative P&L figure.
+- Spearman: the 17 configurations of the sweep ranked by the mean of their
+  per-seed MSE in log (the statistic of the selection), on validation and on
+  test, from saved weights.
 """
 
 from __future__ import annotations
@@ -40,14 +43,14 @@ from volforecast.selection import Groups, Key
 from volforecast.strategy import monthly_pnl, strategy_positions, strategy_summary
 from volforecast.train import predict_saved
 
-NO_STRATEGY = ("raw_iv",)  # decision B5: its yhat_mean is liv1, the signal is never true
-REGIME_SHARE = 0.10        # decision C5: the 10 % of days with the highest value, per asset
+NO_STRATEGY = ("raw_iv",)  # its yhat_mean is liv1: the signal is never true
+REGIME_SHARE = 0.10        # the 10 % of days with the highest value, per asset
 REGIME_COLUMNS = ("y", "liv1")  # sorted on the outcome (main), on the IV of the day (complement)
-# Networks of final_config.yaml, under their name in the tables (section 7, step 9, decision B7)
+# Networks of final_config.yaml, under their name in the tables
 NETWORKS = {"gru_reference": "reference", "final": "final", "prices_only": "prices_only",
             "same_info": "same_info"}
 ALWAYS_SHORT = "always_short"  # the reference strategy of metric 6
-# Decision D4: rho is also given without info=prices (probably last everywhere, it alone
+# rho is also given without info=prices (probably last everywhere, it alone
 # would lift the rho expected of 16 configurations ranked at random from 0 to about 0.17)
 SPEARMAN_EXCLUDED: tuple[Key, ...] = (("info", "prices"),)
 RECOMPUTE_TOLERANCE = 1e-9  # recomputed validation MSE vs runs.csv (same code, same weights)
@@ -80,15 +83,15 @@ def seed_predictions(ds: PanelDataset, models: Path, run_ids: dict[int, str],
 
 def ensemble_forecast(name: str, loss: str, y_val: np.ndarray, val_preds: np.ndarray,
                       preds: np.ndarray) -> Forecast:
-    """Decision F1: the mean y_hat of the seeds, on the scale of the training loss; its sigma2
-    is the variance of the ensemble's residuals on the validation split (section 8)."""
+    """The mean y_hat of the seeds, on the scale of the training loss; its sigma2 is the
+    variance of the ensemble's residuals on the validation split."""
     sigma2 = residual_variance(y_val, val_preds.mean(axis=0))
     return make_forecast(name, preds.mean(axis=0), SCALE_OF_LOSS[loss], sigma2)
 
 
 def seed_mse(name: str, loss: str, y_val: np.ndarray, y: np.ndarray, val_preds: np.ndarray,
              preds: np.ndarray) -> dict[str, Any]:
-    """Robustness line of decision F1: MSE in log of each seed alone, mean and std (ddof=1)."""
+    """Robustness line of the ensemble: MSE in log of each seed alone, mean and std (ddof=1)."""
     scale = SCALE_OF_LOSS[loss]
     mse = [float(np.mean(se_log(y, make_forecast(name, p, scale, residual_variance(y_val, v)).med)))
            for v, p in zip(val_preds, preds)]
@@ -98,7 +101,7 @@ def seed_mse(name: str, loss: str, y_val: np.ndarray, y: np.ndarray, val_preds: 
 
 def evaluated_networks(final_config: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """The networks of final_config.yaml under their table name; a network whose runs are
-    those of an earlier one is not repeated (e.g. same_info = final, decision B7)."""
+    those of an earlier one is not repeated (e.g. same_info = final)."""
     kept: dict[str, dict[str, Any]] = {}
     for name, key in NETWORKS.items():
         record = final_config[key]
@@ -144,8 +147,8 @@ def dm_table(ds: PanelDataset, split: str, forecasts: dict[str, Forecast], cfg: 
 
 def strategy_table(ds: PanelDataset, split: str, forecasts: dict[str, Forecast],
                    cfg: Config) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Metric 6 per model (raw IV excluded, decision B5) plus "always short", and the
-    positions of "always short" (for the overlap diagnostic of decision B6)."""
+    """Metric 6 per model (raw IV excluded) plus "always short", and the positions of
+    "always short" (for the diagnostic of the overlaps between consecutive positions)."""
     s, rows = cfg["strategy"], ds.splits[split]
     results = {}
     for name, f in forecasts.items():
@@ -184,11 +187,11 @@ def strategy_monthly(ds: PanelDataset, split: str, forecasts: dict[str, Forecast
     return table.rename_axis("month")
 
 
-# ------------------------------------------------------------ regimes and years (step 10)
+# ------------------------------------------------------------ regimes and years
 
 
 def regime_mask(meta: pd.DataFrame, column: str, share: float = REGIME_SHARE) -> np.ndarray:
-    """Decision C5: True where `column` reaches its asset's (1 - share) quantile on these
+    """True where `column` reaches its asset's (1 - share) quantile on these
     examples, i.e. about `share` of the days of every asset (not a common threshold)."""
     values = meta[column]
     threshold = values.groupby(meta["ticker"]).transform(lambda s: s.quantile(1 - share))
@@ -210,7 +213,7 @@ def subset_table(y: np.ndarray, forecasts: dict[str, Forecast], masks: dict[str,
 
 
 def regime_table(ds: PanelDataset, split: str, forecasts: dict[str, Forecast], cfg: Config) -> pd.DataFrame:
-    """Step 10 (decision C5): in and out of the 10 % regime, sorted on y, then on liv1."""
+    """In and out of the 10 % regime, sorted on y, then on liv1."""
     meta = ds.meta.iloc[ds.splits[split]]
     masks = {}
     for column in REGIME_COLUMNS:
@@ -220,23 +223,23 @@ def regime_table(ds: PanelDataset, split: str, forecasts: dict[str, Forecast], c
 
 
 def year_table(ds: PanelDataset, split: str, forecasts: dict[str, Forecast], cfg: Config) -> pd.DataFrame:
-    """Step 10: metrics 1 to 4 per calendar year of the forecast date."""
+    """Metrics 1 to 4 per calendar year of the forecast date."""
     years = ds.meta["date"].dt.year.to_numpy()[ds.splits[split]]
     masks = {str(year): years == year for year in np.unique(years)}
     return subset_table(split_target(ds, split), forecasts, masks, cfg["horizon"])
 
 
-# ------------------------------------------------------------ Spearman, validation vs test (step 10, D4)
+# ------------------------------------------------------------ Spearman, validation vs test
 
 
 def seed_mse_log(y: np.ndarray, yhat: np.ndarray, loss: str, sigma2: float) -> float:
-    """MSE in log of one seed alone, on the median scale (section 8): sigma2 is that seed's
+    """MSE in log of one seed alone, on the median scale: sigma2 is that seed's
     residual variance on the validation split, as in runs.csv and seed_mse."""
     return float(np.mean(se_log(y, make_forecast("seed", yhat, SCALE_OF_LOSS[loss], sigma2).med)))
 
 
 def sweep_seed_mse(ds: PanelDataset, models: Path, specs: list[RunSpec], groups: Groups) -> pd.DataFrame:
-    """Decision D4: per configuration and per seed, the MSE in log of the seed alone on the
+    """Per configuration and per seed, the MSE in log of the seed alone on the
     validation and the test splits, from its saved weights (no retraining)."""
     y_val, y_test = split_target(ds, "val"), split_target(ds, "test")
     rows = []
@@ -266,7 +269,7 @@ def check_against_runs(per_seed: pd.DataFrame, runs: pd.DataFrame,
 
 
 def sweep_ranking(per_seed: pd.DataFrame) -> pd.DataFrame:
-    """Decision D4: per configuration (index hp, value), mean and std (ddof=1) over the seeds
+    """Per configuration (index hp, value), mean and std (ddof=1) over the seeds
     of the MSE in log on validation and on test, and the rank on each (1 = lowest MSE)."""
     table = per_seed.groupby(["hp", "value"], sort=False).agg(
         seeds=("seed", "count"), val_mean=("val_mse_log", "mean"), val_std=("val_mse_log", "std"),
@@ -283,7 +286,7 @@ def spearman_rho(ranking: pd.DataFrame) -> float:
 
 
 def spearman_summary(ranking: pd.DataFrame, excluded: tuple[Key, ...] = SPEARMAN_EXCLUDED) -> pd.DataFrame:
-    """Decision D4: rho on every configuration of the sweep, and without info=prices."""
+    """rho on every configuration of the sweep, and without info=prices."""
     kept = ranking[[key not in set(excluded) for key in ranking.index]]
     without = "without " + ", ".join(f"{hp}={value}" for hp, value in excluded)
     rows = [{"subset": name, "configurations": len(table), "rho": spearman_rho(table)}
@@ -296,7 +299,7 @@ def spearman_summary(ranking: pd.DataFrame, excluded: tuple[Key, ...] = SPEARMAN
 
 def evaluate(ds: PanelDataset, split: str, forecasts: dict[str, Forecast],
              cfg: Config) -> tuple[dict[str, pd.DataFrame], pd.DataFrame]:
-    """Every table of one split, and the positions of "always short" (decision B6)."""
+    """Every table of one split, and the positions of "always short"."""
     summary, always = summary_table(ds, split, forecasts, cfg)
     tables = {"metrics": summary, "dm": dm_table(ds, split, forecasts, cfg),
               "regimes": regime_table(ds, split, forecasts, cfg),
@@ -331,27 +334,27 @@ def print_evaluation(split: str, tables: dict[str, pd.DataFrame], overlap: dict[
     """The tables of evaluate() (and the per-seed table, if present) in the terminal."""
     metrics = tables["metrics"]
     point = [c for c in metrics.columns if not c.startswith("strat_")]
-    print(f"\n{split}, metrics 1-4 (r2_oos: against {REFERENCE}; networks: ensemble of the seeds, F1)")
+    print(f"\n{split}, metrics 1-4 (r2_oos: against {REFERENCE}; networks: ensemble of the seeds)")
     print(metrics[point].dropna(how="all").to_string(float_format=_fmt))
     if "seeds" in tables:
-        print(f"\n{split}, MSE in log of each seed alone (decision F1, robustness)")
+        print(f"\n{split}, MSE in log of each seed alone (robustness)")
         print(tables["seeds"].to_string(float_format=_fmt))
-    print(f"\n{split}, metric 6: variance premium strategy (raw IV excluded, decision B5)")
+    print(f"\n{split}, metric 6: variance premium strategy (raw IV excluded: its signal is never true)")
     strat = metrics.filter(like="strat_").dropna(how="all")
     print(strat.rename(columns=lambda c: c.removeprefix("strat_")).to_string(float_format=_fmt))
     print(f"\n{split}, Diebold-Mariano against {REFERENCE} (stat > 0: model better; per asset: Holm)")
     print(tables["dm"].drop(columns="reference").to_string(index=False, float_format=_fmt))
-    _print_subsets(split, tables["regimes"], "regime (decision C5: top 10 % per asset)",
+    _print_subsets(split, tables["regimes"], "regime (top 10 % of days per asset)",
                    ["mse_log", "r2_oos_mse_log"])
     _print_subsets(split, tables["years"], "year", ["mse_log"])
-    print(f"\nPositions vs next position (decision B6): overlap {overlap['share_overlap']:.1%}, "
+    print(f"\nPositions vs next position (a month is not always 21 trading days): overlap {overlap['share_overlap']:.1%}, "
           f"exact {overlap['share_exact']:.1%}, gap {overlap['share_gap']:.1%}; "
           f"max overlap {overlap['max_overlap_days']} days, max gap {overlap['max_gap_days']} days")
 
 
 def print_spearman(split: str, ranking: pd.DataFrame, summary: pd.DataFrame) -> None:
-    """Decision D4: the configurations by validation rank, then rho (aggregates only)."""
-    print(f"\nSweep configurations, mean MSE in log of the seeds, validation vs {split} (decision D4)")
+    """The configurations by validation rank, then rho (aggregates only)."""
+    print(f"\nSweep configurations, mean MSE in log of the seeds, validation vs {split}")
     print(ranking.sort_values("val_rank").to_string(float_format=_fmt))
     for subset, row in summary.iterrows():
         print(f"Spearman rho, {subset} ({int(row['configurations'])} configurations): {row['rho']:.3f}")

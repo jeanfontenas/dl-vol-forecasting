@@ -1,4 +1,4 @@
-"""Evaluation of a set of forecasts on one split (CLAUDE.md sections 7 and 8; decisions F1, B5, B7, C5).
+"""Evaluation of a set of forecasts on one split: ensembles, regimes, strategy, Spearman.
 
 Toy arrays for the ensembles, the synthetic validation split for the tables:
 no Bloomberg data, no training.
@@ -39,7 +39,7 @@ from volforecast.evaluation import (
 from volforecast.metrics import Forecast, make_forecast, residual_variance
 from volforecast.strategy import sharpe
 
-# ------------------------------------------------------------ ensembles (decision F1)
+# ------------------------------------------------------------ ensembles of the seeds
 
 
 def test_an_ensemble_of_identical_seeds_is_that_seed() -> None:
@@ -90,7 +90,7 @@ def test_a_network_with_the_runs_of_another_is_shown_once() -> None:
     assert list(evaluated_networks(final_config)) == ["gru_reference", "final", "prices_only", "same_info"]
 
 
-# ------------------------------------------------------------ regimes (decision C5)
+# ------------------------------------------------------------ regimes (a threshold per asset)
 
 
 def test_regime_threshold_is_per_asset_not_common() -> None:
@@ -119,7 +119,7 @@ def test_metrics_table_and_strategy(evaluated: tuple) -> None:
     assert list(metrics.index) == ["har_rv", "har_iv", "raw_iv", "always_short"]
     assert metrics.loc["har_iv", "mse_log"] == pytest.approx(np.mean((y - forecasts["har_iv"].med) ** 2))
     assert metrics.loc["har_iv", "r2_oos_mse_log"] == 0
-    assert np.isnan(metrics.loc["raw_iv", "strat_sharpe"])  # decision B5: no strategy for raw IV
+    assert np.isnan(metrics.loc["raw_iv", "strat_sharpe"])  # no strategy for raw IV
     assert metrics.loc["always_short", "strat_share_short"] == 1
     assert set(tables["dm"]["model"]) == {"har_rv", "raw_iv"}  # every model against HAR-IV
 
@@ -142,14 +142,14 @@ def test_write_tables_keeps_named_indexes_only(evaluated: tuple, tmp_path: Path)
     assert pd.read_csv(tmp_path / "dm.csv").columns[0] == "model"  # no unnamed index column
 
 
-# ------------------------------------------------------------ strategy month by month (phase 5)
+# ------------------------------------------------------------ strategy month by month
 
 
 def test_strategy_monthly_gives_the_numbers_of_the_summary(evaluated: tuple,
                                                            synthetic_dataset: PanelDataset) -> None:
     forecasts, tables, _ = evaluated
     monthly = strategy_monthly(synthetic_dataset, "val", forecasts, load_base_config())
-    assert list(monthly.columns) == ["har_rv", "har_iv", "always_short"]  # raw IV excluded (B5)
+    assert list(monthly.columns) == ["har_rv", "har_iv", "always_short"]  # raw IV excluded
     assert monthly.index.name == "month" and monthly.index[0] == "2016-01"
     metrics = tables["metrics"]
     for name in monthly.columns:
@@ -158,7 +158,7 @@ def test_strategy_monthly_gives_the_numbers_of_the_summary(evaluated: tuple,
         assert len(monthly[name]) == metrics.loc[name, "strat_months"]
 
 
-# ------------------------------------------------------------ Spearman (decision D4)
+# ------------------------------------------------------------ Spearman, validation vs test
 
 
 def _ranking(val: list[float], test: list[float]) -> pd.DataFrame:

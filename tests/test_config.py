@@ -1,4 +1,4 @@
-"""configs/*.yaml are read, validated and expanded as CLAUDE.md specifies."""
+"""configs/*.yaml are read, validated and expanded into the 17 configurations of the sweep."""
 
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ def test_sweep_without_the_reference_value_is_rejected(
 
 
 def test_synthetic_outputs_never_touch_the_real_tree(base_config: Config) -> None:
-    """Open point D3: --synthetic writes only under synthetic_out/."""
+    """--synthetic writes only under synthetic_out/."""
     real = get_paths(base_config, synthetic=False)
     fake = get_paths(base_config, synthetic=True)
     assert fake.raw_xlsx is None

@@ -1,4 +1,4 @@
-"""The test, once (CLAUDE.md section 7, steps 9 and 10).
+"""The test, once: the frozen models on the test split (2020 onwards).
 
     python scripts/04_final_test.py --check            # every guard, then stop: nothing is forecast
     python scripts/04_final_test.py                    # THE test run, once
@@ -7,13 +7,14 @@
 
 Models: HAR-RV, HAR-IV, raw IV and the networks of final_config.yaml (the reference
 GRU, the final configuration, which is also the same-information network, shown once,
-and the prices-only network), each network the ensemble of its seeds (decision F1),
-with the code of --stage report (evaluation.py). Plus Spearman's rho of the 17 sweep
-configurations (decision D4), from their saved weights, without retraining.
+and the prices-only network), each network the ensemble of its seeds, with the code of
+--stage report (evaluation.py). Plus Spearman's rho between the validation and the test
+ranks of the 17 sweep configurations, from their saved weights, without retraining.
 
 Guards, all checked before anything is forecast (the script refuses to run otherwise):
 - no uncommitted change anywhere in the repository (strict; only a warning with --synthetic);
-- a FREEZE commit in the history of HEAD, and no change since it to the frozen files;
+- a FREEZE commit in the history of HEAD, and no change since it to the frozen files
+  (only a warning with --synthetic: the demo must run in any copy of the repository);
 - code_hash and data_hash equal to the fingerprints of final_config.yaml; every run used
   is ok in runs.csv and has its weights;
 - no results/test/ yet, unless --force with a reason (written to manifest.yaml).
@@ -76,7 +77,7 @@ from volforecast.utils import code_hash, data_hash, git_commit
 
 TEST_DIR = "test"                 # results/test/
 MANIFEST_FILE = "manifest.yaml"   # how, when and from which commit the test ran
-FREEZE_MARK = "FREEZE"            # step 8: the word in the message of the freeze commit
+FREEZE_MARK = "FREEZE"            # the word in the message of the freeze commit
 # Frozen by the FREEZE commit and read by this script: the networks evaluated, the
 # configuration (strategy and Diebold-Mariano protocols), the metrics and the strategy.
 # The training code is checked by code_hash.
@@ -88,7 +89,7 @@ pd.set_option("display.width", 160)
 
 
 class GuardError(RuntimeError):
-    """A guard of step 9 refuses the run; the message says why."""
+    """A guard of the test refuses the run; the message says why."""
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -113,12 +114,12 @@ def git(args: list[str], root: Path) -> str:
 
 def uncommitted(root: Path) -> list[str]:
     """Every uncommitted change of the repository, untracked files included; files ignored
-    by .gitignore or excluded by .git/info/exclude (data/, oral_guide/...) are not changes."""
+    by .gitignore or excluded by .git/info/exclude (data/, models/...) are not changes."""
     return git(["status", "--porcelain", "--untracked-files=all"], root).splitlines()
 
 
 def require_clean_repo(root: Path, synthetic: bool) -> None:
-    """Step 9: the test runs from a commit, so that its results can be traced (strict rule:
+    """The test runs from a commit, so that its results can be traced (strict rule:
     the whole repository); with --synthetic, the demo, only a warning."""
     changes = uncommitted(root)
     if not changes:
@@ -131,11 +132,11 @@ def require_clean_repo(root: Path, synthetic: bool) -> None:
 
 
 def freeze_commit(root: Path) -> str:
-    """Step 8: the first commit of HEAD's history whose message contains FREEZE (a later
+    """The first commit of HEAD's history whose message contains FREEZE (a later
     commit that mentions the word cannot move the reference point)."""
     commits = git(["log", f"--grep={FREEZE_MARK}", "--format=%H"], root).splitlines()
     if not commits:
-        raise GuardError("no FREEZE commit in the history of HEAD: freeze first (step 8)")
+        raise GuardError("no FREEZE commit in the history of HEAD: freeze the final configuration first")
     return commits[-1]  # git log lists the newest first
 
 
@@ -146,11 +147,26 @@ def require_frozen(root: Path, freeze: str, paths: tuple[str, ...] = FROZEN_PATH
         raise GuardError(f"frozen files changed since the FREEZE commit {freeze[:12]}: {changed}")
 
 
+def check_freeze(root: Path, synthetic: bool) -> str:
+    """The FREEZE commit, and no frozen file changed since it. Strict for the test; with
+    --synthetic (the demo), a failure is only a warning, so that the demo runs in any copy
+    of the repository, even one with a later change to a frozen file or a shallow history."""
+    try:
+        freeze = freeze_commit(root)
+        require_frozen(root, freeze)
+    except GuardError as err:
+        if not synthetic:
+            raise
+        print(f"WARNING (allowed with --synthetic only): {err}")
+        return "none"
+    return freeze
+
+
 # ------------------------------------------------------------ guards: outputs, fingerprints, runs
 
 
 def require_new_output(folder: Path, force: str | None) -> None:
-    """Step 9: the test runs once; running it again needs --force and a reason."""
+    """The test runs once; running it again needs --force and a reason."""
     if force is not None and not force.strip():
         raise GuardError('--force needs a reason, e.g. --force "bug in ...: fixed in commit ..."')
     if folder.exists() and force is None:
@@ -196,15 +212,14 @@ class Inputs:
 
 
 def guarded_inputs(args: argparse.Namespace, cfg: Config, sweep: Sweep, paths: Paths) -> Inputs:
-    """Every guard of step 9, in order, before anything is forecast."""
+    """Every guard of the test, in order, before anything is forecast."""
     require_clean_repo(REPO_ROOT, args.synthetic)
-    freeze = freeze_commit(REPO_ROOT)
-    require_frozen(REPO_ROOT, freeze)
+    freeze = check_freeze(REPO_ROOT, args.synthetic)
     require_new_output(paths.results / TEST_DIR, args.force)
     final_config = read_final_config(paths.results / FINAL_CONFIG_FILE)
     panel = load_panel(paths.processed)
     require_fingerprints(final_config, data_hash(panel))
-    specs = expand_sweep(cfg, sweep)  # the 17 configurations of the sweep (decision D4)
+    specs = expand_sweep(cfg, sweep)  # the 17 configurations of the sweep (Spearman)
     groups = run_groups(specs, cfg["train"]["seeds"], final_config["fingerprints"], window_max(sweep))
     runs = read_runs(paths.results / RUNS_FILE)
     require_runs(runs, used_run_ids(final_config, groups), paths.models)
@@ -216,8 +231,8 @@ def guarded_inputs(args: argparse.Namespace, cfg: Config, sweep: Sweep, paths: P
 
 def compute_tables(ds: PanelDataset, cfg: Config, inputs: Inputs,
                    models: Path) -> tuple[dict[str, pd.DataFrame], pd.DataFrame]:
-    """Every table of steps 9 and 10 on the test split, in memory; and the positions of
-    "always short" (overlap diagnostic, decision B6)."""
+    """Every table of the test, in memory; and the positions of "always short" (diagnostic
+    of the overlaps between consecutive positions)."""
     baselines = baseline_split_forecasts(ds, fit_baselines(ds.meta, ds.splits["train"]), "test")
     networks, seeds = network_forecasts(ds, models, inputs.final_config, "test")
     forecasts = {**baselines, **networks}
@@ -234,7 +249,7 @@ def manifest(ds: PanelDataset, inputs: Inputs, args: argparse.Namespace, seconds
     """How, when and from which commit the test ran (aggregates only)."""
     test = ds.meta.iloc[ds.splits["test"]]
     fingerprints = inputs.final_config["fingerprints"]
-    return {"written_by": "scripts/04_final_test.py (CLAUDE.md section 7, steps 9 and 10)",
+    return {"written_by": "scripts/04_final_test.py (the single test run)",
             "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
             "git_commit": git_commit(), "freeze_commit": inputs.freeze[:12],
             "code_hash": fingerprints["code_hash"], "data_hash": fingerprints["data_hash"],
